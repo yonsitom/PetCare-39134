@@ -1,9 +1,10 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/recetas/registrar.jsx');
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   Pressable,
   SafeAreaView,
@@ -21,7 +22,10 @@ import {
   registrarRecetaServicio,
   obtenerMedicamentosServicio,
   registrarMedicamentosRecetaServicio,
+  obtenerPosologiaSugeridaServicio,
 } from '../../services/recetas/recetasServicio';
+
+import ModalMensaje, { useModalMensaje } from '../../components/comunes/ModalMensaje';
 
 import {
   obtenerTiposDietaServicio,
@@ -30,6 +34,7 @@ import {
 
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // ============================================================
 // CONFIGURACIÓN VISUAL
@@ -219,16 +224,21 @@ export default function RegistrarRecetaScreen() {
   const [rolUsuario, setRolUsuario] = useState('');
   const [menuAbierto, setMenuAbierto] = useState(false);
 
-  // ==========================================================
-  // DATOS GENERALES DE LA RECETA
-  // ==========================================================
+  // Mensajes con el modal de la app (reemplaza Alert.alert).
+  const { mostrar: mostrarMensaje, modal: modalAviso } = useModalMensaje();
+  const avisoError = (titulo, mensaje) =>
+    mostrarMensaje({ variante: 'error', titulo, mensaje });
+
+  // Confirmación "¿Confirmar registro?" y bloqueo de doble guardado.
+  const [confirmacionVisible, setConfirmacionVisible] = useState(false);
+  const guardandoRef = useRef(false);
+
+  // DATOS GENERALES
 
   const [diagnostico, setDiagnostico] = useState('');
   const [recomendaciones, setRecomendaciones] = useState('');
 
-  // ==========================================================
   // MEDICAMENTOS
-  // ==========================================================
 
   const [medicamentosDisponibles, setMedicamentosDisponibles] =
     useState([]);
@@ -241,9 +251,7 @@ export default function RegistrarRecetaScreen() {
 
   const [medicamentos, setMedicamentos] = useState([]);
 
-  // ==========================================================
   // DIETAS
-  // ==========================================================
 
   const [tiposDieta, setTiposDieta] = useState([]);
 
@@ -257,18 +265,14 @@ export default function RegistrarRecetaScreen() {
     crearDetalleDietaVacio()
   );
 
-  // ==========================================================
-  // CONTROL DE REGISTRO
-  // ==========================================================
+  // CONTROL DE REGISTRO PARCIAL
 
   const [recetaPendienteId, setRecetaPendienteId] = useState(null);
   const [medicamentosGuardados, setMedicamentosGuardados] =
     useState(false);
   const [dietaGuardada, setDietaGuardada] = useState(false);
 
-  // ==========================================================
   // MODAL
-  // ==========================================================
 
   const [modalVisible, setModalVisible] = useState(false);
   const [modalTipo, setModalTipo] = useState('exito');
@@ -315,16 +319,11 @@ export default function RegistrarRecetaScreen() {
         setRolUsuario(usuario.user_metadata?.rol || '');
       }
 
-      // No se consulta tipos_actividad.
-      // La receta es independiente de las actividades y consultas.
-
-      const [
-        listaMedicamentos,
-        listaTiposDieta,
-      ] = await Promise.all([
-        obtenerMedicamentosServicio(),
-        obtenerTiposDietaServicio(),
-      ]);
+      const [listaMedicamentos, listaTiposDieta] =
+        await Promise.all([
+          obtenerMedicamentosServicio(),
+          obtenerTiposDietaServicio(),
+        ]);
 
       setMedicamentosDisponibles(
         Array.isArray(listaMedicamentos)
@@ -337,14 +336,13 @@ export default function RegistrarRecetaScreen() {
           ? listaTiposDieta.filter((tipo) => tipo.activo !== false)
           : []
       );
-
     } catch (error) {
-      console.error(
+      log.error(
         'Error cargando formulario de receta:',
         error
       );
 
-      Alert.alert(
+      avisoError(
         'No se pudo cargar el formulario',
         error.message || 'Intenta nuevamente.'
       );
@@ -357,62 +355,33 @@ export default function RegistrarRecetaScreen() {
   // MEDICAMENTOS
   // ============================================================
 
-  function seleccionarMedicamento(medicamentoId) {
+  // Igual que el campo Receta: se elige de la lista y los campos
+  // relacionados se completan solos (última posología registrada
+  // del medicamento; si no hay, la dosis toma la concentración).
+  // Un medicamento por receta: elegir otro lo reemplaza.
+  async function seleccionarMedicamento(medicamentoId) {
     setMedicamentoSeleccionado(String(medicamentoId));
     setMostrarMedicamentos(false);
-  }
-
-  function agregarMedicamento() {
-    if (!medicamentoSeleccionado) {
-      Alert.alert(
-        'Medicamento',
-        'Selecciona un medicamento de la lista.'
-      );
-      return;
-    }
 
     const medicamento = medicamentosDisponibles.find(
-      (item) =>
-        String(item.medicamento_id) ===
-        String(medicamentoSeleccionado)
+      (item) => String(item.medicamento_id) === String(medicamentoId)
     );
 
-    if (!medicamento) {
-      Alert.alert(
-        'Medicamento',
-        'El medicamento seleccionado no existe.'
-      );
-      return;
-    }
+    if (!medicamento) return;
 
-    const yaAgregado = medicamentos.some(
-      (item) =>
-        String(item.medicamento_id) ===
-        String(medicamento.medicamento_id)
-    );
+    const sugerida = await obtenerPosologiaSugeridaServicio(medicamento);
 
-    if (yaAgregado) {
-      Alert.alert(
-        'Medicamento duplicado',
-        'Este medicamento ya fue agregado a la receta.'
-      );
-      return;
-    }
-
-    setMedicamentos((actual) => [
-      ...actual,
+    setMedicamentos([
       {
         medicamento_id: medicamento.medicamento_id,
         nombre_medicamento: medicamento.nombre_medicamento,
         concentracion: medicamento.concentracion,
-        dosis: '',
-        condicion_ingesta: '',
-        frecuencia: '',
-        duracion_tratamiento: '',
+        dosis: sugerida.dosis,
+        condicion_ingesta: sugerida.condicion_ingesta,
+        frecuencia: sugerida.frecuencia,
+        duracion_tratamiento: sugerida.duracion_tratamiento,
       },
     ]);
-
-    setMedicamentoSeleccionado('');
   }
 
   function actualizarMedicamento(indice, campo, valor) {
@@ -429,6 +398,7 @@ export default function RegistrarRecetaScreen() {
     setMedicamentos((actual) =>
       actual.filter((_, i) => i !== indice)
     );
+    setMedicamentoSeleccionado('');
   }
 
   // ============================================================
@@ -479,7 +449,6 @@ export default function RegistrarRecetaScreen() {
       );
     }
 
-    // Validar medicamentos.
     for (const medicamento of medicamentos) {
       if (!String(medicamento.dosis ?? '').trim()) {
         throw new Error(
@@ -494,16 +463,40 @@ export default function RegistrarRecetaScreen() {
       }
     }
 
-    // La dieta es opcional.
-    // Si se selecciona un tipo, debe completarse al menos un campo.
-    if (tipoDietaSeleccionado) {
-      const detalle = obtenerDetalleDietaLimpio();
+    // La dieta es opcional: si se eligió un tipo pero no se llenó
+    // ningún campo, la receta se guarda SIN dieta (no bloquea).
+  }
 
-      if (Object.keys(detalle).length === 0) {
-        throw new Error(
-          'Completa al menos un campo de la dieta seleccionada.'
-        );
-      }
+  // ¿Hay una dieta con datos para guardar?
+  function hayDietaParaGuardar() {
+    return (
+      Boolean(tipoDietaSeleccionado) &&
+      Object.keys(obtenerDetalleDietaLimpio()).length > 0
+    );
+  }
+
+  // Quitar la dieta del formulario (p. ej. si se abrió por error).
+  function quitarDieta() {
+    setTipoDietaSeleccionado('');
+    setMostrarTiposDieta(false);
+    setDetalleDieta(crearDetalleDietaVacio());
+  }
+
+  // ============================================================
+  // SOLICITAR CONFIRMACIÓN ANTES DE GUARDAR
+  // ============================================================
+
+  function solicitarGuardar() {
+    if (guardando || guardandoRef.current) return;
+
+    try {
+      validarFormulario();
+      setConfirmacionVisible(true);
+    } catch (error) {
+      avisoError(
+        'Revisa la información',
+        error.message || 'Completa los campos obligatorios.'
+      );
     }
   }
 
@@ -511,8 +504,12 @@ export default function RegistrarRecetaScreen() {
   // GUARDAR RECETA, MEDICAMENTOS Y DIETA
   // ============================================================
 
-  async function guardar() {
-    if (guardando) return;
+  async function ejecutarGuardado() {
+    // El ref bloquea al instante (el estado tarda un render): evita
+    // que un doble toque guarde la receta dos veces.
+    if (guardando || guardandoRef.current) return;
+
+    guardandoRef.current = true;
 
     try {
       validarFormulario();
@@ -521,9 +518,8 @@ export default function RegistrarRecetaScreen() {
 
       let recetaId = recetaPendienteId;
 
-      // 1. Registrar directamente la receta en la atención.
-      // Si la receta ya se creó en un intento anterior,
-      // se reutiliza su identificador para evitar otra receta.
+      // 1. REGISTRAR RECETA
+
       if (!recetaId) {
         const resultado = await registrarRecetaServicio({
           atencion_id: atencionId,
@@ -541,7 +537,8 @@ export default function RegistrarRecetaScreen() {
         setRecetaPendienteId(recetaId);
       }
 
-      // 2. Registrar medicamentos.
+      // 2. REGISTRAR SOLO LOS MEDICAMENTOS AGREGADOS
+
       if (!medicamentosGuardados && medicamentos.length > 0) {
         await registrarMedicamentosRecetaServicio(
           recetaId,
@@ -553,9 +550,10 @@ export default function RegistrarRecetaScreen() {
         setMedicamentosGuardados(true);
       }
 
-      // 3. Registrar dieta directamente en la receta.
+      // 3. REGISTRAR DIETA
+
       if (
-        tipoDietaSeleccionado &&
+        hayDietaParaGuardar() &&
         !dietaGuardada
       ) {
         const detalle = obtenerDetalleDietaLimpio();
@@ -578,25 +576,25 @@ export default function RegistrarRecetaScreen() {
       setModalTitulo('Registro completado');
 
       setModalMensaje(
-        tipoDietaSeleccionado
+        hayDietaParaGuardar()
           ? 'La receta, los medicamentos y la dieta se registraron correctamente.'
           : 'La receta y los medicamentos se registraron correctamente.'
       );
 
       setModalVisible(true);
-
     } catch (error) {
-      console.error(
+      log.error(
         'Error registrando receta:',
         error
       );
 
-      Alert.alert(
+      avisoError(
         'No se pudo completar el registro',
         error.message ||
           'Ocurrió un error al guardar la información.'
       );
     } finally {
+      guardandoRef.current = false;
       setGuardando(false);
     }
   }
@@ -606,8 +604,10 @@ export default function RegistrarRecetaScreen() {
   // ============================================================
 
   function solicitarCancelar() {
+    if (guardando) return;
+
     if (recetaPendienteId) {
-      Alert.alert(
+      avisoError(
         'Receta parcialmente registrada',
         'La receta ya fue creada. Completa el registro de sus medicamentos o dieta antes de salir.'
       );
@@ -625,9 +625,16 @@ export default function RegistrarRecetaScreen() {
   }
 
   function confirmarModal() {
+    const tipoConfirmacion = modalTipo;
+
     setModalVisible(false);
 
-    if (modalTipo === 'cancelar') {
+    if (tipoConfirmacion === 'confirmarGuardar') {
+      ejecutarGuardado();
+      return;
+    }
+
+    if (tipoConfirmacion === 'cancelar') {
       router.replace({
         pathname: '/atenciones/detalleAtencion',
         params: {
@@ -638,7 +645,7 @@ export default function RegistrarRecetaScreen() {
       return;
     }
 
-    if (modalTipo === 'exito' && resultadoRegistro) {
+    if (tipoConfirmacion === 'exito' && resultadoRegistro) {
       router.replace({
         pathname: '/atenciones/detalleAtencion',
         params: {
@@ -649,6 +656,7 @@ export default function RegistrarRecetaScreen() {
   }
 
   function cerrarModal() {
+    if (guardando) return;
     setModalVisible(false);
   }
 
@@ -678,15 +686,18 @@ export default function RegistrarRecetaScreen() {
   return (
     <SafeAreaView style={styles.contenedor}>
       <EncabezadoPetCare
-        nombreUsuario={nombreUsuario}
-        rolUsuario={rolUsuario}
-        onMenuPress={() => setMenuAbierto(true)}
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Detalle de atención', ruta: '/atenciones/detalleAtencion', params: { atencion_id: atencionId } },
+          { etiqueta: 'Registrar receta' },
+        ]}
+        onAbrirMenu={() => setMenuAbierto(true)}
       />
 
       <MenuLateralDerecho
         visible={menuAbierto}
-        menuAbierto={menuAbierto}
-        onClose={() => setMenuAbierto(false)}
+        onCerrar={() => setMenuAbierto(false)}
         nombreUsuario={nombreUsuario}
         rolUsuario={rolUsuario}
       />
@@ -695,16 +706,10 @@ export default function RegistrarRecetaScreen() {
         contentContainerStyle={styles.contenido}
         keyboardShouldPersistTaps="handled"
       >
-
         {/* ENCABEZADO */}
 
         <View style={styles.encabezadoPagina}>
-          <Pressable
-            style={styles.botonVolver}
-            onPress={solicitarCancelar}
-          >
-            <Text style={styles.textoVolver}>‹</Text>
-          </Pressable>
+          <BotonVolver onPress={solicitarCancelar} />
 
           <View style={styles.titulos}>
             <Text style={styles.titulo}>
@@ -717,9 +722,7 @@ export default function RegistrarRecetaScreen() {
           </View>
         </View>
 
-        {/* ================================================== */}
-        {/* 1. DATOS GENERALES DE LA RECETA */}
-        {/* ================================================== */}
+        {/* 1. DATOS GENERALES */}
 
         <View style={styles.tarjeta}>
           <Text style={styles.tituloSeccion}>
@@ -747,17 +750,11 @@ export default function RegistrarRecetaScreen() {
           </Text>
         </View>
 
-        {/* ================================================== */}
         {/* 2. MEDICAMENTOS */}
-        {/* ================================================== */}
 
         <View style={styles.tarjeta}>
-          <Text style={styles.tituloSeccion}>
-            2. Medicamentos
-          </Text>
-
           <Text style={styles.etiqueta}>
-            Seleccionar medicamento
+            Medicamento
           </Text>
 
           <Pressable
@@ -848,17 +845,6 @@ export default function RegistrarRecetaScreen() {
             </View>
           )}
 
-          <Pressable
-            style={styles.botonSecundario}
-            onPress={agregarMedicamento}
-          >
-            <Text style={styles.textoBotonSecundario}>
-              + Agregar medicamento
-            </Text>
-          </Pressable>
-
-          {/* MEDICAMENTOS AGREGADOS */}
-
           {medicamentos.map((item, indice) => (
             <View
               key={`${item.medicamento_id}-${indice}`}
@@ -942,18 +928,16 @@ export default function RegistrarRecetaScreen() {
 
           {medicamentos.length === 0 && (
             <Text style={styles.textoVacio}>
-              Todavía no agregaste medicamentos.
+              Elige un medicamento de la lista (opcional).
             </Text>
           )}
         </View>
 
-        {/* ================================================== */}
         {/* 3. DIETA */}
-        {/* ================================================== */}
 
         <View style={styles.tarjeta}>
           <Text style={styles.tituloSeccion}>
-            3. Dieta
+            2. Dieta
           </Text>
 
           <Text style={styles.descripcion}>
@@ -1020,12 +1004,27 @@ export default function RegistrarRecetaScreen() {
             </View>
           )}
 
-          {/* CAMPOS DINÁMICOS */}
-
           {!!tipoDietaSeleccionado && (
             <View style={styles.contenedorCamposDieta}>
-              <Text style={styles.subtituloDieta}>
-                Indicaciones: {tipoDietaSeleccionado}
+              <View style={styles.filaSubtituloDieta}>
+                <Text style={[styles.subtituloDieta, { flex: 1 }]}>
+                  Indicaciones: {tipoDietaSeleccionado}
+                </Text>
+
+                {/* Quitar la dieta si se abrió por accidente. */}
+                <Pressable
+                  style={styles.botonQuitarDieta}
+                  onPress={quitarDieta}
+                  disabled={guardando}
+                  accessibilityRole="button"
+                  accessibilityLabel="Quitar dieta"
+                >
+                  <Text style={styles.textoQuitarDieta}>✕ Quitar dieta</Text>
+                </Pressable>
+              </View>
+
+              <Text style={styles.ayudaDieta}>
+                Si la dejas vacía, la receta se guarda sin dieta.
               </Text>
 
               {obtenerCamposDieta().map((campo) => (
@@ -1034,10 +1033,7 @@ export default function RegistrarRecetaScreen() {
                   etiqueta={campo.etiqueta}
                   valor={detalleDieta[campo.campo] || ''}
                   cambiar={(valor) =>
-                    cambiarCampoDieta(
-                      campo.campo,
-                      valor
-                    )
+                    cambiarCampoDieta(campo.campo, valor)
                   }
                   placeholder={campo.placeholder}
                   multilinea
@@ -1047,9 +1043,7 @@ export default function RegistrarRecetaScreen() {
           )}
         </View>
 
-        {/* ================================================== */}
         {/* BOTONES */}
-        {/* ================================================== */}
 
         <View style={styles.acciones}>
           <Pressable
@@ -1067,13 +1061,11 @@ export default function RegistrarRecetaScreen() {
               styles.botonGuardar,
               guardando && styles.botonDeshabilitado,
             ]}
-            onPress={guardar}
+            onPress={solicitarGuardar}
             disabled={guardando}
           >
             {guardando ? (
-              <ActivityIndicator
-                color={COLORES.blanco}
-              />
+              <ActivityIndicator color={COLORES.blanco} />
             ) : (
               <Text style={styles.textoGuardar}>
                 Guardar receta
@@ -1083,8 +1075,33 @@ export default function RegistrarRecetaScreen() {
         </View>
       </ScrollView>
 
+      {/* Confirmación antes de guardar (modal propio, no Alert). */}
+      <ModalMensaje
+        visible={confirmacionVisible}
+        variante="confirmacion"
+        titulo="¿Confirmar registro?"
+        mensaje="¿Desea registrar medicamento?"
+        onCerrar={() => setConfirmacionVisible(false)}
+        botones={[
+          {
+            texto: 'Cancelar',
+            tipo: 'secundario',
+            onPress: () => setConfirmacionVisible(false),
+          },
+          {
+            texto: 'Confirmar',
+            onPress: () => {
+              setConfirmacionVisible(false);
+              ejecutarGuardado();
+            },
+          },
+        ]}
+      />
+
+      {modalAviso}
+
       {/* ================================================== */}
-      {/* MODAL */}
+      {/* MODAL DE ÉXITO / CANCELACIÓN */}
       {/* ================================================== */}
 
       <Modal
@@ -1100,11 +1117,17 @@ export default function RegistrarRecetaScreen() {
                 styles.iconoModal,
                 modalTipo === 'exito'
                   ? styles.iconoModalExito
-                  : styles.iconoModalCancelar,
+                  : modalTipo === 'confirmarGuardar'
+                    ? styles.iconoModalConfirmacion
+                    : styles.iconoModalCancelar,
               ]}
             >
               <Text style={styles.textoIconoModal}>
-                {modalTipo === 'exito' ? '✓' : '!'}
+                {modalTipo === 'exito'
+                  ? '✓'
+                  : modalTipo === 'confirmarGuardar'
+                    ? '?'
+                    : '!'}
               </Text>
             </View>
 
@@ -1116,23 +1139,35 @@ export default function RegistrarRecetaScreen() {
               {modalMensaje}
             </Text>
 
-            {modalTipo === 'cancelar' ? (
+            {modalTipo === 'cancelar' ||
+            modalTipo === 'confirmarGuardar' ? (
               <View style={styles.accionesModal}>
                 <Pressable
                   style={styles.botonModalSecundario}
                   onPress={cerrarModal}
+                  disabled={guardando}
                 >
                   <Text style={styles.textoModalSecundario}>
-                    Seguir editando
+                    {modalTipo === 'cancelar'
+                      ? 'Seguir editando'
+                      : 'Cancelar'}
                   </Text>
                 </Pressable>
 
                 <Pressable
-                  style={styles.botonModalPeligro}
+                  style={[
+                    modalTipo === 'cancelar'
+                      ? styles.botonModalPeligro
+                      : styles.botonModalPrincipal,
+                    styles.botonModalMitad,
+                  ]}
                   onPress={confirmarModal}
+                  disabled={guardando}
                 >
                   <Text style={styles.textoModalPrincipal}>
-                    Sí, cancelar
+                    {modalTipo === 'cancelar'
+                      ? 'Sí, cancelar'
+                      : 'Sí, guardar'}
                   </Text>
                 </Pressable>
               </View>
@@ -1181,9 +1216,7 @@ function Campo({
         placeholder={placeholder || 'Escribir aquí'}
         placeholderTextColor="#9AA8A3"
         multiline={multilinea}
-        textAlignVertical={
-          multilinea ? 'top' : 'center'
-        }
+        textAlignVertical={multilinea ? 'top' : 'center'}
         keyboardType={teclado}
       />
     </View>
@@ -1195,6 +1228,30 @@ function Campo({
 // ============================================================
 
 const styles = StyleSheet.create({
+  filaSubtituloDieta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  botonQuitarDieta: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#F2B8B5',
+    backgroundColor: '#FFF5F5',
+  },
+  textoQuitarDieta: {
+    color: '#B42318',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  ayudaDieta: {
+    color: '#64748B',
+    fontSize: 12,
+    marginTop: 4,
+    marginBottom: 6,
+  },
   contenedor: {
     flex: 1,
     backgroundColor: COLORES.fondo,
@@ -1310,8 +1367,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  // SELECTORES DESPLEGABLES
-
   selectorReceta: {
     minHeight: 46,
     borderWidth: 1,
@@ -1403,8 +1458,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  // MEDICAMENTOS AGREGADOS
-
   itemMedicamento: {
     marginTop: 15,
     padding: 13,
@@ -1439,8 +1492,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  // DIETA
-
   descripcion: {
     color: COLORES.secundario,
     fontSize: 13,
@@ -1464,7 +1515,7 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
 
-  // BOTONES
+  // BOTONES PRINCIPALES
 
   acciones: {
     flexDirection: 'row',
@@ -1490,7 +1541,7 @@ const styles = StyleSheet.create({
   },
 
   botonGuardar: {
-    flex: 1.5,
+    flex: 1,
     minHeight: 49,
     borderRadius: 10,
     backgroundColor: COLORES.primario,
@@ -1540,6 +1591,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#E3F4EC',
   },
 
+  iconoModalConfirmacion: {
+    backgroundColor: '#E8F3EF',
+  },
+
   iconoModalCancelar: {
     backgroundColor: '#FCEBE8',
   },
@@ -1561,7 +1616,7 @@ const styles = StyleSheet.create({
     marginTop: 9,
     color: COLORES.secundario,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 21,
     fontSize: 14,
   },
 
@@ -1574,45 +1629,59 @@ const styles = StyleSheet.create({
 
   botonModalSecundario: {
     flex: 1,
+    minHeight: 44,
     padding: 12,
     borderWidth: 1,
     borderColor: COLORES.borde,
     borderRadius: 9,
     alignItems: 'center',
+    justifyContent: 'center',
   },
 
-  textoModalSecundario: {
-    color: COLORES.texto,
-    fontWeight: '700',
-    fontSize: 12,
-  },
+botonModalSecundario: {
+  flex: 1,
+  minHeight: 44,
+  padding: 12,
+  borderWidth: 1,
+  borderColor: COLORES.borde,
+  borderRadius: 9,
+  alignItems: 'center',
+  justifyContent: 'center',
+},
 
   botonModalPeligro: {
     flex: 1,
+    minHeight: 44,
     padding: 12,
     borderRadius: 9,
     backgroundColor: COLORES.peligro,
     alignItems: 'center',
+    justifyContent: 'center',
   },
 
   botonModalPrincipal: {
     width: '100%',
+    minHeight: 44,
     marginTop: 22,
     padding: 13,
     borderRadius: 9,
     backgroundColor: COLORES.primario,
     alignItems: 'center',
+    justifyContent: 'center',
   },
 
+botonModalMitad: {
+  flex: 1,
+  width: 0,
+  minHeight: 44,
+  marginTop: 0,
+  padding: 12,
+  alignItems: 'center',
+  justifyContent: 'center',
+},
   textoModalPrincipal: {
     color: COLORES.blanco,
     fontWeight: '800',
     fontSize: 13,
-  },
-
-  textoModalSecundario: {
-    color: COLORES.texto,
-    fontWeight: '700',
-    fontSize: 12,
   },
 });

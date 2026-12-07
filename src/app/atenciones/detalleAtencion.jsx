@@ -1,4 +1,5 @@
-
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/atenciones/detalleAtencion.jsx');
 /**
  * ============================================================
  * PETCARE - DETALLE DE ATENCIÓN
@@ -6,31 +7,27 @@
  *
  * RF24: Consultar actividades y datos de atención.
  * RF25: Consultar estado y finalización de atención.
- * RF32: Editar actividades.
+ * RF32: Editar y eliminar actividades.
  * RF39: Mostrar porcentaje de avance.
  *
  * RECETAS:
- * - Se consultan directamente desde la tabla recetas.
- * - La relación se realiza mediante atencion_id.
+ * - Se consultan directamente desde recetas.atencion_id.
  * - No dependen de actividades ni de consultas.
  * - No participan en el porcentaje de avance.
- * - Su visualización es independiente de las consultas.
+ * - Las recetas con eliminado = true no aparecen.
+ * - Se conservan para el historial de Administración.
  *
  * Arquitectura:
  * Vista -> Controlador -> Servicio -> DAO -> Supabase.
- *
- * Reglas de finalización:
- * - La atención debe estar Activa.
- * - Debe existir al menos una actividad vigente.
- * - Todas deben estar Completadas o No realizada.
- * - Las actividades eliminadas no participan.
- * - Se requiere confirmación del usuario.
- * - Cancelar conserva la atención Activa.
- * - No existe finalización automática.
  * ============================================================
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   ActivityIndicator,
@@ -44,21 +41,31 @@ import {
   View,
 } from 'react-native';
 
-import { router, useLocalSearchParams } from 'expo-router';
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  router,
+} from 'expo-router';
 
 import { supabase } from '../../services/supabase';
+import { consultarDatosConsultaDeAtencion } from '../../dao/atencion/atencionesDAO';
+import { avisar } from '../../utils/avisos';
 
 import {
   obtenerActividadesYPorcentajeAvance,
   verificarAtencionListaParaFinalizarServicio,
   finalizarAtencionServicio,
+  suscribirCambiosAtencionServicio,
+  cancelarSuscripcionAtencionServicio,
 } from '../../services/atencion/actividadesServicio';
+
+
+import { calcularProgresoAtencion } from '../../services/atencion/progresoAtencion';
 
 import {
   eliminarActividad,
 } from '../../controllers/actividades/actividadesControlador';
 
-// RF de recetas: consulta independiente por atencion_id.
 import {
   obtenerRecetasPorAtencionServicio,
 } from '../../services/recetas/recetasServicio';
@@ -66,8 +73,11 @@ import {
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
 
+
+import BotonVolver from '../../components/layout/BotonVolver';
+
 // ============================================================
-// PALETA DE COLORES
+// PALETA
 // ============================================================
 
 const C = {
@@ -84,15 +94,48 @@ const C = {
   rojo: '#FCE8E8',
   rojoTexto: '#B42318',
   azul: '#2563EB',
-  azulClaro: '#EAF1FF',
 };
 
 // ============================================================
 // FUNCIONES AUXILIARES
 // ============================================================
 
+function normalizarIdAtencion(valor) {
+  if (Array.isArray(valor)) {
+    return normalizarIdAtencion(valor[0]);
+  }
+
+  if (valor && typeof valor === 'object') {
+    return normalizarIdAtencion(
+      valor.atencion_id ??
+      valor.atencionId ??
+      valor.id ??
+      valor.value
+    );
+  }
+
+  if (
+    typeof valor !== 'string' &&
+    typeof valor !== 'number'
+  ) {
+    return null;
+  }
+
+  const texto = String(valor).trim();
+
+  if (!/^\d+$/.test(texto)) {
+    return null;
+  }
+
+  const numero = Number(texto);
+
+  return Number.isSafeInteger(numero) && numero > 0
+    ? String(numero)
+    : null;
+}
+
 function fechaLegible(fecha) {
-  if (!fecha) return 'No registrada';
+  if (!fecha) return 'No registrado';
 
   const valor = new Date(fecha);
 
@@ -117,36 +160,44 @@ function nombreTipo(actividad) {
   );
 }
 
+// La consulta inicial se muestra como sección propia, no como actividad.
+function esConsulta(actividad) {
+  const tipo = String(
+    actividad?.tipos_actividad?.codigo ||
+      actividad?.tipo ||
+      actividad?.tipos_actividad?.nombre ||
+      ''
+  )
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+
+  return tipo === 'consulta';
+}
+
+function textoODefecto(valor, sufijo = '') {
+  if (valor === null || valor === undefined || String(valor).trim() === '') {
+    return 'Sin registrar';
+  }
+
+  return `${valor}${sufijo}`;
+}
+
 function estadoVisible(actividad) {
   return actividad?.estado || 'Pendiente';
 }
 
-function estadoNormalizado(actividad) {
-  return String(estadoVisible(actividad)).trim().toLowerCase();
-}
 
-/**
- * Verifica que exista al menos una actividad vigente
- * y que todas estén en un estado terminal permitido.
- */
+// Misma regla que el servicio (progresoAtencion.js).
 function todasLasActividadesProcesadas(lista) {
-  if (!Array.isArray(lista)) return false;
-
-  const vigentes = lista.filter(
-    (actividad) => actividad && actividad.eliminado !== true
-  );
-
-  if (vigentes.length === 0) return false;
-
-  return vigentes.every((actividad) => {
-    const estado = estadoNormalizado(actividad);
-
-    return estado === 'completada' || estado === 'no realizada';
-  });
+  return calcularProgresoAtencion(lista).listaParaFinalizar;
 }
 
 function colorEstado(estado) {
-  const normalizado = String(estado || '').trim().toLowerCase();
+  const normalizado = String(estado || '')
+    .trim()
+    .toLowerCase();
 
   if (
     normalizado === 'completada' ||
@@ -174,15 +225,8 @@ function colorEstado(estado) {
   };
 }
 
-/**
- * Normaliza la respuesta del servicio.
- * Permite trabajar tanto si devuelve un array directamente
- * como si devuelve { recetas: [...] } o { data: [...] }.
- */
 function normalizarListaRecetas(resultado) {
-  if (Array.isArray(resultado)) {
-    return resultado;
-  }
+  if (Array.isArray(resultado)) return resultado;
 
   if (Array.isArray(resultado?.recetas)) {
     return resultado.recetas;
@@ -199,6 +243,16 @@ function normalizarListaRecetas(resultado) {
   return [];
 }
 
+function obtenerNombreMascota(registro) {
+  return (
+    registro?.nombre_mascota ||
+    registro?.nombre ||
+    registro?.nombre_completo ||
+    registro?.mascota_nombre ||
+    'Nombre no disponible'
+  );
+}
+
 // ============================================================
 // COMPONENTE PRINCIPAL
 // ============================================================
@@ -211,58 +265,86 @@ export default function DetalleAtencionScreen() {
     parametros.atencionId ??
     parametros.id;
 
-  const atencionId = Array.isArray(parametroId)
-    ? parametroId[0]
-    : parametroId;
+  const atencionId = normalizarIdAtencion(parametroId);
 
-  const parametroRefrescar = Array.isArray(parametros.refrescar)
-    ? parametros.refrescar[0]
-    : parametros.refrescar;
-
-  // ----------------------------------------------------------
-  // ESTADOS GENERALES
-  // ----------------------------------------------------------
+  // ==========================================================
+  // ESTADOS
+  // ==========================================================
 
   const [menuAbierto, setMenuAbierto] = useState(false);
+
   const [atencion, setAtencion] = useState(null);
+  const [mascota, setMascota] = useState(null);
+
   const [actividades, setActividades] = useState([]);
   const [porcentaje, setPorcentaje] = useState(0);
-  const [listaParaFinalizar, setListaParaFinalizar] = useState(false);
 
-  const [modalFinalizacionVisible, setModalFinalizacionVisible] =
+  const [datosConsulta, setDatosConsulta] = useState(null);
+  const [listaParaFinalizar, setListaParaFinalizar] =
     useState(false);
+
+  const [
+    modalFinalizacionVisible,
+    setModalFinalizacionVisible,
+  ] = useState(false);
 
   const [cargando, setCargando] = useState(true);
   const [actualizando, setActualizando] = useState(false);
   const [finalizando, setFinalizando] = useState(false);
   const [eliminandoId, setEliminandoId] = useState(null);
+
   const [errorCarga, setErrorCarga] = useState('');
 
-  // ----------------------------------------------------------
-  // ESTADOS INDEPENDIENTES DE RECETAS
-  // ----------------------------------------------------------
+  // RECETAS
 
   const [recetas, setRecetas] = useState([]);
+
+  // Evolución posterior: se registra al marcar cada actividad como
+  // realizada; aquí solo se muestra.
+  
   const [cargandoRecetas, setCargandoRecetas] = useState(false);
   const [errorRecetas, setErrorRecetas] = useState('');
 
-  // ============================================================
-  // CONSULTAR RECETAS DE LA ATENCIÓN
-  // ============================================================
-  //
-  // IMPORTANTE:
-  // Esta consulta es independiente de las actividades y consultas.
-  // El servicio debe consultar directamente:
-  // recetas.atencion_id = atencionId
-  //
-  // No se consulta actividad_consulta.
-  // No se utiliza actividad_id.
-  // ============================================================
+  // ==========================================================
+  // CONSULTAR MASCOTA
+  // ==========================================================
 
-  const cargarRecetas = useCallback(async (idAtencion) => {
+  const cargarMascota = useCallback(async numeroHistoria => {
+    if (!numeroHistoria) {
+      setMascota(null);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('mascotas')
+      .select('*')
+      .eq('numero_historia', numeroHistoria)
+      .maybeSingle();
+
+    if (error) {
+      log.error(
+        '[DETALLE ATENCIÓN] Error consultando mascota:',
+        error
+      );
+
+      setMascota(null);
+      return;
+    }
+
+    setMascota(data || null);
+  }, []);
+
+  // ==========================================================
+  // CONSULTAR RECETAS
+  // ==========================================================
+
+
+  const cargarRecetas = useCallback(async idAtencion => {
     if (!idAtencion) {
       setRecetas([]);
-      setErrorRecetas('No se identificó la atención para consultar sus recetas.');
+      setErrorRecetas(
+        'No se identificó la atención para consultar sus recetas.'
+      );
       return;
     }
 
@@ -275,8 +357,13 @@ export default function DetalleAtencionScreen() {
 
       const lista = normalizarListaRecetas(resultado);
 
-      // Ordenar de la más reciente a la más antigua.
-      const listaOrdenada = [...lista].sort((a, b) => {
+      const vigentes = lista.filter(
+        receta =>
+          receta &&
+          receta.eliminado !== true
+      );
+
+      const ordenadas = [...vigentes].sort((a, b) => {
         const fechaA = new Date(
           a?.fecha_registro || 0
         ).getTime();
@@ -288,10 +375,10 @@ export default function DetalleAtencionScreen() {
         return fechaB - fechaA;
       });
 
-      setRecetas(listaOrdenada);
+      setRecetas(ordenadas);
     } catch (error) {
-      console.error(
-        'Error al cargar recetas de la atención:',
+      log.error(
+        '[DETALLE ATENCIÓN] Error consultando recetas:',
         error
       );
 
@@ -306,150 +393,218 @@ export default function DetalleAtencionScreen() {
     }
   }, []);
 
-  // ============================================================
-  // CONSULTAR DETALLE DE ATENCIÓN
-  // ============================================================
+  // ==========================================================
+  // CONSULTAR DETALLE COMPLETO
+  // ==========================================================
 
-  const cargarDetalle = useCallback(
-    async (esActualizacion = false) => {
-      if (!atencionId) {
-        setErrorCarga('No se recibió el ID de la atención.');
-        setCargando(false);
-        setActualizando(false);
-        setListaParaFinalizar(false);
-        return;
-      }
+  const cargarDetalle = useCallback(async (esActualizacion = false) => {
+    if (!atencionId) {
+        log.error(
+        '[DETALLE ATENCIÓN] Identificador recibido:',
+        parametroId
+      );
 
-      if (esActualizacion) {
-        setActualizando(true);
-      } else {
-        setCargando(true);
-      }
+      setErrorCarga(
+        'El identificador de la atención no es válido. Regresa a Seguimiento e inténtalo nuevamente.'
+      );
 
+      setAtencion(null);
+      setMascota(null);
+      setActividades([]);
+      setRecetas([]);
+      setPorcentaje(0);
       setListaParaFinalizar(false);
-      setErrorCarga('');
+      setCargando(false);
+      setActualizando(false);
 
-      try {
-        // ------------------------------------------------------
-        // CONSULTAR ATENCIÓN
-        // ------------------------------------------------------
+      return;
+    }
 
-        const { data, error } = await supabase
-          .from('atenciones')
-          .select(
-            'atencion_id, numero_historia, fecha_inicio, fecha_fin, estado'
-          )
-          .eq('atencion_id', String(atencionId))
-          .maybeSingle();
+    if (esActualizacion) {
+      setActualizando(true);
+    } else {
+      setCargando(true);
+    }
 
-        if (error) throw error;
+    setErrorCarga('');
+    setListaParaFinalizar(false);
 
-        if (!data) {
-          setAtencion(null);
-          setActividades([]);
-          setPorcentaje(0);
-          setListaParaFinalizar(false);
-          setRecetas([]);
-          setErrorCarga('No se encontró la atención solicitada.');
-          return;
-        }
+    try {
+      // ------------------------------------------------------
+      // 1. CONSULTAR ATENCIÓN
+      // ------------------------------------------------------
 
-        setAtencion(data);
+      const { data, error } = await supabase
+        .from('atenciones')
+        .select(`
+          atencion_id,
+          numero_historia,
+          fecha_inicio,
+          fecha_fin,
+          estado
+        `)
+        .eq('atencion_id', Number(atencionId))
+        .maybeSingle();
 
-        // ------------------------------------------------------
-        // CONSULTAR ACTIVIDADES
-        // ------------------------------------------------------
-
-        const resultado =
-          await obtenerActividadesYPorcentajeAvance(data.atencion_id);
-
-        const lista = Array.isArray(resultado?.actividades)
-          ? resultado.actividades.filter(
-              (actividad) =>
-                actividad && actividad.eliminado !== true
-            )
-          : [];
-
-        setActividades(lista);
-
-        // ------------------------------------------------------
-        // CALCULAR AVANCE
-        // ------------------------------------------------------
-
-        const completadas = lista.filter(
-          (actividad) =>
-            estadoNormalizado(actividad) === 'completada'
-        ).length;
-
-        const noRealizadas = lista.filter(
-          (actividad) =>
-            estadoNormalizado(actividad) === 'no realizada'
-        ).length;
-
-        const procesadas = completadas + noRealizadas;
-
-        const porcentajeCalculado =
-          lista.length === 0
-            ? 0
-            : Math.round((procesadas / lista.length) * 100);
-
-        setPorcentaje(
-          Math.min(100, Math.max(0, porcentajeCalculado))
-        );
-
-        // ------------------------------------------------------
-        // VALIDAR CONDICIONES PARA FINALIZAR
-        // ------------------------------------------------------
-
-        const atencionEstaActiva =
-          String(data.estado || '').trim().toLowerCase() === 'activa';
-
-        setListaParaFinalizar(
-          atencionEstaActiva &&
-          todasLasActividadesProcesadas(lista)
-        );
-
-        // ------------------------------------------------------
-        // CONSULTAR RECETAS INDEPENDIENTEMENTE
-        // ------------------------------------------------------
-        //
-        // Un error en recetas no debe interrumpir la carga
-        // de actividades ni modificar el avance.
-        // ------------------------------------------------------
-
-        await cargarRecetas(data.atencion_id);
-
-      } catch (error) {
-        console.error(
-          'Error al cargar el detalle de la atención:',
+      if (error) {
+        log.error(
+          '[DETALLE ATENCIÓN] Error Supabase:',
           error
         );
 
-        setListaParaFinalizar(false);
-
-        setErrorCarga(
-          error?.message ||
-          'No se pudo cargar la información de la atención.'
-        );
-      } finally {
-        setCargando(false);
-        setActualizando(false);
+        throw error;
       }
-    },
-    [atencionId, cargarRecetas]
-  );
 
-  // ============================================================
-  // CARGA INICIAL Y ACTUALIZACIÓN
-  // ============================================================
+      if (!data) {
+        setAtencion(null);
+        setMascota(null);
+        setActividades([]);
+        setRecetas([]);
+        setPorcentaje(0);
+        setErrorCarga(
+          'No se encontró la atención solicitada. Verifica el identificador recibido desde Seguimiento.'
+        );
+
+        return;
+      }
+
+      setAtencion(data);
+
+      // ------------------------------------------------------
+      // 2. CONSULTAR MASCOTA
+      // ------------------------------------------------------
+
+      await cargarMascota(data.numero_historia);
+
+      // ------------------------------------------------------
+      // 3. CONSULTAR ACTIVIDADES
+      // ------------------------------------------------------
+
+      const resultadoActividades =
+        await obtenerActividadesYPorcentajeAvance(
+          data.atencion_id
+        );
+
+      const listaActividades = Array.isArray(
+        resultadoActividades?.actividades
+      )
+        ? resultadoActividades.actividades.filter(
+            actividad =>
+              actividad &&
+              actividad.eliminado !== true
+          )
+        : [];
+
+      setActividades(listaActividades);
+
+      // ------------------------------------------------------
+      // 4. CALCULAR PORCENTAJE
+      // ------------------------------------------------------
+
+      // Datos de la consulta inicial (sección aparte).
+      consultarDatosConsultaDeAtencion(data.atencion_id)
+        .then(setDatosConsulta)
+        .catch(() => setDatosConsulta(null));
+
+      // Avance con la función única (lo guardado en cada actividad).
+      setPorcentaje(
+        calcularProgresoAtencion(listaActividades, {
+          estadoAtencion: data.estado,
+        }).porcentaje
+      );
+
+      // ------------------------------------------------------
+      // 5. CONSULTAR RECETAS INDEPENDIENTEMENTE
+      // ------------------------------------------------------
+
+await cargarRecetas(data.atencion_id);
+      // ------------------------------------------------------
+      // 6. VALIDAR FINALIZACIÓN
+      // ------------------------------------------------------
+
+      const estaActiva =
+        String(data.estado || '')
+          .trim()
+          .toLowerCase() === 'activa';
+
+      setListaParaFinalizar(
+        estaActiva &&
+        todasLasActividadesProcesadas(listaActividades)
+      );
+
+    } catch (error) {
+      log.error(
+        '[DETALLE ATENCIÓN] Error cargando información:',
+        error
+      );
+
+      setListaParaFinalizar(false);
+
+      setErrorCarga(
+        error?.message ||
+        'No se pudo cargar la información de la atención.'
+      );
+    } finally {
+      setCargando(false);
+      setActualizando(false);
+    }
+  }, [
+    atencionId,
+    cargarMascota,
+    cargarRecetas,
+  ]);
+
+  // ==========================================================
+  // CARGA INICIAL
+  // ==========================================================
 
   useEffect(() => {
     cargarDetalle();
-  }, [cargarDetalle, parametroRefrescar]);
+  }, [cargarDetalle]);
 
-  // ============================================================
+  // ==========================================================
+  // ACTUALIZAR RECETAS AL REGRESAR DEL DETALLE
+  // ==========================================================
+
+  // Al volver (p. ej. después de reactivar o cambiar el estado de
+  // una actividad) se recarga TODO: actividades, barra de progreso,
+  // contadores y recetas, sin recargar la app.
+  const yaEnfocada = useRef(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (yaEnfocada.current) {
+        cargarDetalle(true);
+      }
+
+      yaEnfocada.current = true;
+      return undefined;
+    }, [cargarDetalle])
+  );
+// ============================================================
+// SINCRONIZACIÓN EN TIEMPO REAL CON CITAS
+// ============================================================
+
+useEffect(() => {
+  if (!atencionId) return undefined;
+
+  const suscripcion = suscribirCambiosAtencionServicio(
+    Number(atencionId),
+    () => {
+      cargarDetalle(true);
+    }
+  );
+
+  return () => {
+    if (suscripcion) {
+      cancelarSuscripcionAtencionServicio(suscripcion);
+    }
+  };
+}, [atencionId, cargarDetalle]);
+
+  // ==========================================================
   // NAVEGACIÓN
-  // ============================================================
+  // ==========================================================
 
   function volverAAtenciones() {
     setMenuAbierto(false);
@@ -477,10 +632,6 @@ export default function DetalleAtencionScreen() {
     });
   }
 
-  // ============================================================
-  // RF32: EDITAR ACTIVIDAD
-  // ============================================================
-
   function abrirEdicionActividad(actividad) {
     if (!actividad?.actividad_id || !atencion?.atencion_id) {
       Alert.alert(
@@ -498,14 +649,13 @@ export default function DetalleAtencionScreen() {
         estado: String(actividad.estado ?? ''),
         atencion_estado: String(atencion.estado ?? ''),
         descripcion: String(actividad.observaciones ?? ''),
-        fecha_prevista: String(actividad.fecha_prevista ?? ''),
       },
     });
   }
 
-  // ============================================================
-  // ELIMINACIÓN LÓGICA
-  // ============================================================
+  // ==========================================================
+  // ELIMINAR ACTIVIDAD
+  // ==========================================================
 
   async function ejecutarEliminacionActividad(actividad) {
     const actividadId = actividad?.actividad_id;
@@ -516,6 +666,7 @@ export default function DetalleAtencionScreen() {
 
     try {
       await eliminarActividad(actividadId);
+
       await cargarDetalle(true);
 
       Alert.alert(
@@ -523,12 +674,15 @@ export default function DetalleAtencionScreen() {
         'La actividad se eliminó correctamente. Sus registros clínicos relacionados se conservaron.'
       );
     } catch (error) {
-      console.error('Error eliminando actividad:', error);
+      log.error(
+        '[DETALLE ATENCIÓN] Error eliminando actividad:',
+        error
+      );
 
       Alert.alert(
         'No se pudo eliminar',
         error?.message ||
-        'Ocurrió un error al eliminar la actividad. Inténtalo nuevamente.'
+        'Ocurrió un error al eliminar la actividad.'
       );
     } finally {
       setEliminandoId(null);
@@ -536,11 +690,9 @@ export default function DetalleAtencionScreen() {
   }
 
   function confirmarEliminacionActividad(actividad) {
-    const nombre = nombreTipo(actividad);
-
     Alert.alert(
       'Eliminar actividad',
-      `¿Estás seguro de que deseas eliminar la actividad "${nombre}" N.° ${actividad.actividad_id}?\n\nLa eliminación será lógica y se conservarán sus registros clínicos relacionados.`,
+      `¿Estás seguro de que deseas eliminar la actividad "${nombreTipo(actividad)}" N.° ${actividad.actividad_id}?\n\nLa eliminación será lógica y se conservarán sus registros clínicos relacionados.`,
       [
         {
           text: 'Cancelar',
@@ -555,9 +707,9 @@ export default function DetalleAtencionScreen() {
     );
   }
 
-  // ============================================================
-  // REGISTRAR ACTIVIDADES
-  // ============================================================
+  // ==========================================================
+  // REGISTRAR ACTIVIDAD
+  // ==========================================================
 
   function abrirRegistroActividad() {
     if (!atencion?.atencion_id) return;
@@ -571,14 +723,12 @@ export default function DetalleAtencionScreen() {
     });
   }
 
-  // ============================================================
-  // REGISTRAR RECETA MÉDICA
-  // ============================================================
+  // ==========================================================
+  // REGISTRAR RECETA
+  // ==========================================================
 
   function abrirRegistroReceta() {
-    const idAtencion = atencion?.atencion_id;
-
-    if (!idAtencion) {
+    if (!atencion?.atencion_id) {
       Alert.alert(
         'No se puede registrar la receta',
         'No se encontró el identificador de la atención.'
@@ -591,20 +741,18 @@ export default function DetalleAtencionScreen() {
     router.push({
       pathname: '/recetas/registrar',
       params: {
-        atencion_id: String(idAtencion),
-        numero_historia: String(atencion?.numero_historia || ''),
+        atencion_id: String(atencion.atencion_id),
+        numero_historia: String(atencion.numero_historia || ''),
       },
     });
   }
 
-  // ============================================================
-  // VER DETALLE DE RECETA
-  // ============================================================
+  // ==========================================================
+  // DETALLE DE RECETA
+  // ==========================================================
 
   function abrirDetalleReceta(receta) {
-    const recetaId = receta?.receta_id;
-
-    if (!recetaId) {
+    if (!receta?.receta_id) {
       Alert.alert(
         'No se puede abrir la receta',
         'No se encontró el identificador de la receta.'
@@ -615,43 +763,50 @@ export default function DetalleAtencionScreen() {
     router.push({
       pathname: '/recetas/detalle',
       params: {
-        receta_id: String(recetaId),
+        receta_id: String(receta.receta_id),
         atencion_id: String(atencion?.atencion_id || ''),
         numero_historia: String(atencion?.numero_historia || ''),
       },
     });
   }
 
-  // ============================================================
-  // RF25: ABRIR MODAL DE CONFIRMACIÓN
-  // ============================================================
+  // ==========================================================
+  // CONFIRMAR FINALIZACIÓN
+  // ==========================================================
 
   function confirmarFinalizacion() {
-    if (!listaParaFinalizar || !atencion || finalizando) {
-      Alert.alert(
+    if (
+      !listaParaFinalizar ||
+      !atencion ||
+      finalizando
+    ) {
+      avisar(
         'Atención no disponible',
         'La atención debe estar activa y todas sus actividades vigentes deben estar procesadas.'
       );
+
       return;
     }
 
     setModalFinalizacionVisible(true);
   }
 
-  // ============================================================
-  // RF25: EJECUTAR FINALIZACIÓN
-  // ============================================================
+  // ==========================================================
+  // EJECUTAR FINALIZACIÓN
+  // ==========================================================
 
   async function ejecutarFinalizacion() {
     if (!atencion?.atencion_id || finalizando) return;
 
-    const atencionSigueActiva =
-      String(atencion.estado || '').trim().toLowerCase() === 'activa';
+    const sigueActiva =
+      String(atencion.estado || '')
+        .trim()
+        .toLowerCase() === 'activa';
 
-    if (!atencionSigueActiva) {
+    if (!sigueActiva) {
       setModalFinalizacionVisible(false);
 
-      Alert.alert(
+      avisar(
         'Atención no disponible',
         'La atención ya no se encuentra activa.'
       );
@@ -663,7 +818,7 @@ export default function DetalleAtencionScreen() {
     if (!todasLasActividadesProcesadas(actividades)) {
       setModalFinalizacionVisible(false);
 
-      Alert.alert(
+      avisar(
         'No se puede finalizar',
         'Debe existir al menos una actividad vigente y todas deben estar Completadas o No realizadas.'
       );
@@ -675,10 +830,6 @@ export default function DetalleAtencionScreen() {
     setFinalizando(true);
 
     try {
-      // --------------------------------------------------------
-      // 1. VALIDAR NUEVAMENTE EN SUPABASE
-      // --------------------------------------------------------
-
       const verificacion =
         await verificarAtencionListaParaFinalizarServicio(
           atencion.atencion_id
@@ -692,10 +843,6 @@ export default function DetalleAtencionScreen() {
         );
       }
 
-      // --------------------------------------------------------
-      // 2. SOLICITAR LA FINALIZACIÓN EN SUPABASE
-      // --------------------------------------------------------
-
       const resultado =
         await finalizarAtencionServicio(atencion.atencion_id);
 
@@ -705,78 +852,64 @@ export default function DetalleAtencionScreen() {
         );
       }
 
-      // --------------------------------------------------------
-      // 3. ACTUALIZAR EL ESTADO LOCAL
-      // --------------------------------------------------------
-
-      setAtencion((actual) => ({
+      setAtencion(actual => ({
         ...actual,
         estado: 'Finalizada',
         fecha_fin:
-          resultado.fecha_fin || new Date().toISOString(),
+          resultado.fecha_fin ||
+          new Date().toISOString(),
       }));
 
       setListaParaFinalizar(false);
-
-      // --------------------------------------------------------
-      // 4. CERRAR EL MODAL
-      // --------------------------------------------------------
-
       setModalFinalizacionVisible(false);
-
-      // --------------------------------------------------------
-      // 5. RECARGAR LOS DATOS
-      // --------------------------------------------------------
 
       await cargarDetalle(true);
 
-      Alert.alert(
+      avisar(
         'Atención finalizada',
         'La atención se finalizó correctamente.'
       );
-
     } catch (error) {
-      console.error(
-        'ERROR AL FINALIZAR ATENCIÓN:',
+      log.error(
+        '[DETALLE ATENCIÓN] Error finalizando:',
         error
       );
 
-      Alert.alert(
+      avisar(
         'No se pudo finalizar',
         error?.message ||
-          'Ocurrió un error al actualizar la atención en Supabase.'
+        'Ocurrió un error al actualizar la atención en Supabase.'
       );
-
-      // El modal permanece abierto para permitir otro intento.
-
     } finally {
       setFinalizando(false);
     }
   }
 
-  // ============================================================
+  // ==========================================================
   // INDICADORES
-  // ============================================================
+  // ==========================================================
 
-  const pendientes = actividades.filter(
-    (actividad) =>
-      estadoNormalizado(actividad) === 'pendiente'
-  ).length;
+  // Actividades que se listan (la consulta va en su propia sección).
+  const actividadesVisibles = actividades.filter(
+    actividad => !esConsulta(actividad)
+  );
 
-  const completadas = actividades.filter(
-    (actividad) =>
-      estadoNormalizado(actividad) === 'completada'
-  ).length;
+  // Contadores con la misma función que la barra de progreso.
+  const progreso = calcularProgresoAtencion(actividades, {
+    estadoAtencion: atencion?.estado,
+  });
 
-  const noRealizadas = actividades.filter(
-    (actividad) =>
-      estadoNormalizado(actividad) === 'no realizada'
-  ).length;
-
-  const totalProcesadas = completadas + noRealizadas;
+  const {
+    pendientes,
+    completadas,
+    noRealizadas,
+    procesadas: totalProcesadas,
+  } = progreso;
 
   const atencionActiva =
-    String(atencion?.estado || '').trim().toLowerCase() === 'activa';
+    String(atencion?.estado || '')
+      .trim()
+      .toLowerCase() === 'activa';
 
   const mostrarBotonFinalizar =
     atencionActiva &&
@@ -784,15 +917,19 @@ export default function DetalleAtencionScreen() {
     actividades.length > 0 &&
     todasLasActividadesProcesadas(actividades);
 
-  // ============================================================
+  // ==========================================================
   // PANTALLA DE CARGA
-  // ============================================================
+  // ==========================================================
 
   if (cargando) {
     return (
       <SafeAreaView style={estilos.contenedor}>
         <EncabezadoPetCare
-          titulo="PetCare"
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+            { etiqueta: 'Detalle de atención' },
+          ]}
           onAbrirMenu={() => setMenuAbierto(true)}
           onAbrirNotificaciones={() =>
             Alert.alert(
@@ -803,7 +940,10 @@ export default function DetalleAtencionScreen() {
         />
 
         <View style={estilos.centro}>
-          <ActivityIndicator size="large" color={C.verde} />
+          <ActivityIndicator
+            size="large"
+            color={C.verde}
+          />
 
           <Text style={estilos.textoCarga}>
             Cargando detalle de la atención...
@@ -821,14 +961,18 @@ export default function DetalleAtencionScreen() {
     );
   }
 
-  // ============================================================
+  // ==========================================================
   // VISTA PRINCIPAL
-  // ============================================================
+  // ==========================================================
 
   return (
     <SafeAreaView style={estilos.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Detalle de atención' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -849,29 +993,13 @@ export default function DetalleAtencionScreen() {
           />
         }
       >
-        {/* RUTA SUPERIOR */}
+        {/* MIGAS DE PAN */}
 
-        <View style={estilos.migas}>
-          <Pressable onPress={volverAAtenciones}>
-            <Text style={estilos.textoMiga}>Atenciones</Text>
-          </Pressable>
-
-          <Text style={estilos.textoMiga}> / </Text>
-
-          <Text style={estilos.migaActual}>Detalle</Text>
-        </View>
 
         {/* ENCABEZADO */}
 
         <View style={estilos.encabezadoPagina}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Volver a Atenciones"
-            style={estilos.botonVolver}
-            onPress={volverAAtenciones}
-          >
-            <Text style={estilos.flechaVolver}>←</Text>
-          </Pressable>
+          <BotonVolver onPress={volverAAtenciones} />
 
           <View style={estilos.tituloContenedor}>
             <Text style={estilos.titulo}>
@@ -884,22 +1012,7 @@ export default function DetalleAtencionScreen() {
           </View>
         </View>
 
-        {/* MENSAJE INFORMATIVO */}
-
-        {mostrarBotonFinalizar && (
-          <View style={estilos.mensajeListaFinalizar}>
-            <Text style={estilos.tituloListaFinalizar}>
-              Atención lista para finalizar
-            </Text>
-
-            <Text style={estilos.textoListaFinalizar}>
-              Todas las actividades vigentes están procesadas.
-              Puedes finalizar la atención cuando lo confirmes.
-            </Text>
-          </View>
-        )}
-
-        {/* ERROR DE ATENCIÓN Y ACTIVIDADES */}
+        {/* ERROR DE CARGA */}
 
         {!!errorCarga && (
           <View style={estilos.tarjetaError}>
@@ -928,14 +1041,24 @@ export default function DetalleAtencionScreen() {
 
             <View style={estilos.tarjetaPrincipal}>
               <Text style={estilos.etiquetaDato}>
-                ID de atención
+                Mascota
               </Text>
 
-              <Text style={estilos.idAtencion}>
-                {atencion.atencion_id}
+              <Text style={estilos.nombreMascota}>
+                {obtenerNombreMascota(mascota)}
               </Text>
 
               <View style={estilos.separador} />
+
+              <View style={estilos.filaDato}>
+                <Text style={estilos.etiquetaDato}>
+                  ID de atención
+                </Text>
+
+                <Text style={estilos.valorDato}>
+                  {atencion.atencion_id}
+                </Text>
+              </View>
 
               <View style={estilos.filaDato}>
                 <Text style={estilos.etiquetaDato}>
@@ -957,12 +1080,7 @@ export default function DetalleAtencionScreen() {
                 </Text>
               </View>
 
-              <View
-                style={[
-                  estilos.filaDato,
-                  { marginBottom: 0 },
-                ]}
-              >
+              <View style={estilos.filaDato}>
                 <Text style={estilos.etiquetaDato}>
                   Fecha de finalización
                 </Text>
@@ -981,7 +1099,8 @@ export default function DetalleAtencionScreen() {
                   style={[
                     estilos.etiquetaEstado,
                     {
-                      backgroundColor: colorEstado(atencion.estado).fondo,
+                      backgroundColor:
+                        colorEstado(atencion.estado).fondo,
                     },
                   ]}
                 >
@@ -989,7 +1108,8 @@ export default function DetalleAtencionScreen() {
                     style={[
                       estilos.textoEstado,
                       {
-                        color: colorEstado(atencion.estado).texto,
+                        color:
+                          colorEstado(atencion.estado).texto,
                       },
                     ]}
                   >
@@ -999,171 +1119,253 @@ export default function DetalleAtencionScreen() {
               </View>
             </View>
 
-            {/* ACTIVIDADES DE LA ATENCIÓN */}
+            {/* CONSULTA INICIAL: datos registrados al abrir la atención */}
 
-            <View style={estilos.encabezadoSeccion}>
-              <Text style={estilos.tituloSeccion}>
-                Actividades de la atención
-              </Text>
-            </View>
-
-            {/* RESUMEN DE ACTIVIDADES */}
-
-            <View style={estilos.resumenActividades}>
-              <View style={estilos.indicador}>
-                <Text style={estilos.numeroPendiente}>
-                  {pendientes}
+            <View style={estilos.tarjetaConsulta}>
+              <View style={estilos.encabezadoConsulta}>
+                <Text style={estilos.tituloSeccion}>
+                  Datos de la consulta
                 </Text>
 
-                <Text style={estilos.textoIndicador}>
-                  Pendientes
-                </Text>
+                {datosConsulta?.actividad ? (
+                  <View
+                    style={[
+                      estilos.etiquetaEstado,
+                      {
+                        backgroundColor: colorEstado(
+                          estadoVisible(datosConsulta.actividad)
+                        ).fondo,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        estilos.textoEstado,
+                        {
+                          color: colorEstado(
+                            estadoVisible(datosConsulta.actividad)
+                          ).texto,
+                        },
+                      ]}
+                    >
+                      {estadoVisible(datosConsulta.actividad)}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
-              <View style={estilos.indicador}>
-                <Text style={estilos.numeroCompletado}>
-                  {completadas}
+              {!datosConsulta ? (
+                <Text style={estilos.textoVacio}>
+                  Esta atención no tiene datos de consulta registrados.
                 </Text>
-
-                <Text style={estilos.textoIndicador}>
-                  Completadas
-                </Text>
-              </View>
-
-              <View style={estilos.indicador}>
-                <Text style={estilos.numeroNoRealizadas}>
-                  {noRealizadas}
-                </Text>
-
-                <Text style={estilos.textoIndicador}>
-                  No realizadas
-                </Text>
-              </View>
-            </View>
-
-            {/* PORCENTAJE DE AVANCE */}
-
-            <View style={estilos.tarjetaAvance}>
-              <View style={estilos.filaAvance}>
-                <View style={estilos.datosAvance}>
-                  <Text style={estilos.tituloAvance}>
-                    Porcentaje de avance
+              ) : (
+                <>
+                  <View style={estilos.filaDato}>
+                    <Text style={estilos.etiquetaDato}>Motivo de consulta</Text>
+                  </View>
+                  <Text style={estilos.textoConsulta}>
+                    {textoODefecto(datosConsulta.motivo_consulta)}
                   </Text>
 
-                  <Text style={estilos.descripcionAvance}>
-                    Actividades procesadas de esta atención
+                  <View style={estilos.filaMedidas}>
+                    <View style={estilos.medida}>
+                      <Text style={estilos.etiquetaDato}>Peso</Text>
+                      <Text style={estilos.valorMedida}>
+                        {textoODefecto(datosConsulta.peso, ' kg')}
+                      </Text>
+                    </View>
+
+                    <View style={estilos.medida}>
+                      <Text style={estilos.etiquetaDato}>Temperatura</Text>
+                      <Text style={estilos.valorMedida}>
+                        {textoODefecto(datosConsulta.temperatura, ' °C')}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text style={[estilos.etiquetaDato, estilos.espacioArriba]}>
+                    Síntomas observados
+                  </Text>
+                  <Text style={estilos.textoConsulta}>
+                    {textoODefecto(datosConsulta.sintomas)}
+                  </Text>
+
+                  <Text style={[estilos.etiquetaDato, estilos.espacioArriba]}>
+                    Prediagnóstico / observaciones
+                  </Text>
+                  <Text style={estilos.textoConsulta}>
+                    {textoODefecto(datosConsulta.observaciones)}
+                  </Text>
+
+                  <Text style={[estilos.etiquetaDato, estilos.espacioArriba]}>
+                    Fecha de registro
+                  </Text>
+                  <Text style={estilos.textoConsulta}>
+                    {fechaLegible(
+                      datosConsulta.fecha_registro ||
+                        datosConsulta.actividad?.fecha_registro ||
+                        atencion.fecha_inicio
+                    )}
+                  </Text>
+                </>
+              )}
+            </View>
+
+            {/* ACTIVIDADES: la sección solo aparece si hay actividades. */}
+            {actividadesVisibles.length > 0 && (
+              <>
+
+              <View style={estilos.encabezadoSeccion}>
+                <Text style={estilos.tituloSeccion}>
+                  Actividades de la atención
+                </Text>
+              </View>
+
+              {/* RESUMEN DE ACTIVIDADES */}
+
+              <View style={estilos.resumenActividades}>
+                <View style={estilos.indicador}>
+                  <Text style={estilos.numeroPendiente}>
+                    {pendientes}
+                  </Text>
+
+                  <Text style={estilos.textoIndicador}>
+                    Pendientes
                   </Text>
                 </View>
 
-                <Text style={estilos.porcentajeAvance}>
-                  {porcentaje}%
-                </Text>
+                <View style={estilos.indicador}>
+                  <Text style={estilos.numeroCompletado}>
+                    {completadas}
+                  </Text>
+
+                  <Text style={estilos.textoIndicador}>
+                    Completadas
+                  </Text>
+                </View>
+
+                <View style={estilos.indicador}>
+                  <Text style={estilos.numeroNoRealizadas}>
+                    {noRealizadas}
+                  </Text>
+
+                  <Text style={estilos.textoIndicador}>
+                    No realizadas
+                  </Text>
+                </View>
               </View>
 
-              <View
-                style={estilos.barraFondo}
-                accessibilityRole="progressbar"
-                accessibilityValue={{
-                  min: 0,
-                  max: 100,
-                  now: porcentaje,
-                }}
-              >
+              {/* AVANCE */}
+
+              <View style={estilos.tarjetaAvance}>
+                <View style={estilos.filaAvance}>
+                  <View style={estilos.datosAvance}>
+                    <Text style={estilos.tituloAvance}>
+                      Porcentaje de avance
+                    </Text>
+
+                    <Text style={estilos.descripcionAvance}>
+                      Actividades procesadas de esta atención
+                    </Text>
+                  </View>
+
+                  <Text style={estilos.porcentajeAvance}>
+                    {porcentaje}%
+                  </Text>
+                </View>
+
                 <View
-                  style={[
-                    estilos.barraValor,
-                    { width: `${porcentaje}%` },
-                  ]}
-                />
-              </View>
-
-              <Text style={estilos.textoAvance}>
-                {actividades.length === 0
-                  ? 'Todavía no hay actividades registradas.'
-                  : `${totalProcesadas} de ${actividades.length} actividades procesadas (${completadas} completadas y ${noRealizadas} no realizadas).`}
-              </Text>
-            </View>
-
-            {/* LISTA DE ACTIVIDADES */}
-
-            {actividades.length === 0 ? (
-              <View style={estilos.estadoVacio}>
-                <Text style={estilos.tituloVacio}>
-                  No hay actividades registradas
-                </Text>
-
-                <Text style={estilos.textoVacio}>
-                  Agrega actividades para esta atención.
-                </Text>
-              </View>
-            ) : (
-              actividades.map((actividad) => {
-                const estado = estadoVisible(actividad);
-                const colores = colorEstado(estado);
-
-                return (
+                  style={estilos.barraFondo}
+                  accessibilityRole="progressbar"
+                  accessibilityValue={{
+                    min: 0,
+                    max: 100,
+                    now: porcentaje,
+                  }}
+                >
                   <View
-                    key={String(actividad.actividad_id)}
-                    style={estilos.tarjetaActividad}
-                  >
-                    <View style={estilos.filaActividad}>
-                      <View style={estilos.iconoActividad}>
-                        <Text style={estilos.iconoActividadTexto}>
-                          ✓
-                        </Text>
-                      </View>
+                    style={[
+                      estilos.barraValor,
+                      { width: `${porcentaje}%` },
+                    ]}
+                  />
+                </View>
 
-                      <View style={estilos.datosActividad}>
-                        <Text style={estilos.nombreActividad}>
-                          {nombreTipo(actividad)}
-                        </Text>
+                <Text style={estilos.textoAvance}>
+                  {`${totalProcesadas} de ${actividadesVisibles.length} actividades procesadas (${completadas} completadas y ${noRealizadas} no realizadas).`}
+                </Text>
+              </View>
 
-                        <Text style={estilos.subtexto}>
-                          Actividad N.° {actividad.actividad_id}
-                        </Text>
+              {/* LISTA DE ACTIVIDADES */}
 
-                        <Text style={estilos.subtexto}>
-                          Atención N.° {atencion.atencion_id}
-                        </Text>
+              {actividadesVisibles.map(actividad => {
+                  const estado = estadoVisible(actividad);
+                  const colores = colorEstado(estado);
 
-                        <Text style={estilos.subtexto}>
-                          Fecha prevista: {fechaLegible(actividad.fecha_prevista)}
-                        </Text>
-                      </View>
+                  return (
+                    <View
+                      key={String(actividad.actividad_id)}
+                      style={estilos.tarjetaActividad}
+                    >
+                      <View style={estilos.filaActividad}>
+                        <View style={estilos.iconoActividad}>
+                          <Text style={estilos.iconoActividadTexto}>
+                            ✓
+                          </Text>
+                        </View>
 
-                      <View
-                        style={[
-                          estilos.etiquetaEstado,
-                          { backgroundColor: colores.fondo },
-                        ]}
-                      >
-                        <Text
+                        <View style={estilos.datosActividad}>
+                          <Text style={estilos.nombreActividad}>
+                            {nombreTipo(actividad)}
+                          </Text>
+
+                          <Text style={estilos.subtexto}>
+                            Actividad N.° {actividad.actividad_id}
+                          </Text>
+
+                          <Text style={estilos.subtexto}>
+                            Atención N.° {atencion.atencion_id}
+                          </Text>
+
+                          <Text style={estilos.subtexto}>
+                            Registrada: {fechaLegible(actividad.fecha_registro)}
+                          </Text>
+                        </View>
+
+                        <View
                           style={[
-                            estilos.textoEstado,
-                            { color: colores.texto },
+                            estilos.etiquetaEstado,
+                            { backgroundColor: colores.fondo },
                           ]}
                         >
-                          {estado}
-                        </Text>
+                          <Text
+                            style={[
+                              estilos.textoEstado,
+                              { color: colores.texto },
+                            ]}
+                          >
+                            {estado}
+                          </Text>
+                        </View>
                       </View>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        style={estilos.botonVerDetalle}
+                        onPress={() => abrirDetalleActividad(actividad)}
+                      >
+                        <Text style={estilos.textoVerDetalle}>
+                          Ver detalle
+                        </Text>
+
+                        <Text style={estilos.flechaDetalle}>
+                          ›
+                        </Text>
+                      </Pressable>
                     </View>
-
-                    <Pressable
-                      accessibilityRole="button"
-                      style={estilos.botonVerDetalle}
-                      onPress={() => abrirDetalleActividad(actividad)}
-                    >
-                      <Text style={estilos.textoVerDetalle}>
-                        Ver detalle
-                      </Text>
-
-                      <Text style={estilos.flechaDetalle}>
-                        ›
-                      </Text>
-                    </Pressable>
-                  </View>
-                );
-              })
+                  );
+                })}
+              </>
             )}
 
             {/* ACCIONES DE ATENCIÓN ACTIVA */}
@@ -1192,136 +1394,158 @@ export default function DetalleAtencionScreen() {
               </>
             )}
 
-            {/* ==================================================
-                RECETAS MÉDICAS
-                Sección independiente de las consultas.
-                Aparece debajo de "Agregar receta médica".
-            ================================================== */}
+            {/* RECETAS: la sección solo aparece si hay recetas
+                registradas (o si falló su carga, para avisarlo). */}
+            {(recetas.length > 0 || Boolean(errorRecetas)) && (
 
-            <View style={estilos.seccionRecetas}>
-              <View style={estilos.encabezadoRecetas}>
-                <View style={estilos.encabezadoRecetasTexto}>
-                  <Text style={estilos.tituloSeccion}>
-                    Recetas médicas
-                  </Text>
-
-                  <Text style={estilos.descripcionRecetas}>
-                    Recetas registradas para esta atención.
-                  </Text>
-                </View>
-
-                <View style={estilos.contadorRecetas}>
-                  <Text style={estilos.textoContadorRecetas}>
-                    {recetas.length}
-                  </Text>
-                </View>
-              </View>
-
-              {cargandoRecetas ? (
-                <View style={estilos.estadoRecetas}>
-                  <ActivityIndicator
-                    size="small"
-                    color={C.verde}
-                  />
-
-                  <Text style={estilos.textoEstadoRecetas}>
-                    Cargando recetas...
-                  </Text>
-                </View>
-              ) : errorRecetas ? (
-                <View style={estilos.errorRecetas}>
-                  <Text style={estilos.tituloErrorRecetas}>
-                    No se pudieron cargar las recetas
-                  </Text>
-
-                  <Text style={estilos.textoErrorRecetas}>
-                    {errorRecetas}
-                  </Text>
-
-                  <Pressable
-                    style={estilos.botonReintentarRecetas}
-                    onPress={() => cargarRecetas(atencion.atencion_id)}
-                  >
-                    <Text style={estilos.textoReintentarRecetas}>
-                      Reintentar
+              <View style={estilos.seccionRecetas}>
+                <View style={estilos.encabezadoRecetas}>
+                  <View style={estilos.encabezadoRecetasTexto}>
+                    <Text style={estilos.tituloSeccion}>
+                      Recetas médicas
                     </Text>
-                  </Pressable>
+
+                    <Text style={estilos.descripcionRecetas}>
+                      Recetas registradas para esta atención.
+                    </Text>
+                  </View>
+
+                  <View style={estilos.contadorRecetas}>
+                    <Text style={estilos.textoContadorRecetas}>
+                      {recetas.length}
+                    </Text>
+                  </View>
                 </View>
-              ) : recetas.length === 0 ? (
-                <View style={estilos.estadoVacioRecetas}>
-                  <Text style={estilos.iconoVacioRecetas}>
-                    Rx
-                  </Text>
 
-                  <Text style={estilos.tituloVacio}>
-                    No hay recetas registradas
-                  </Text>
+                {cargandoRecetas ? (
+                  <View style={estilos.estadoRecetas}>
+                    <ActivityIndicator
+                      size="small"
+                      color={C.verde}
+                    />
 
-                  <Text style={estilos.textoVacio}>
-                    Las recetas que registres para esta atención aparecerán aquí.
-                  </Text>
-                </View>
-              ) : (
-                recetas.map((receta) => (
-                  <View
-                    key={String(receta.receta_id)}
-                    style={estilos.tarjetaReceta}
-                  >
-                    <View style={estilos.filaReceta}>
-                      <View style={estilos.iconoReceta}>
-                        <Text style={estilos.iconoRecetaTexto}>
-                          Rx
-                        </Text>
-                      </View>
+                    <Text style={estilos.textoEstadoRecetas}>
+                      Actualizando recetas...
+                    </Text>
+                  </View>
+                ) : errorRecetas ? (
+                  <View style={estilos.errorRecetas}>
+                    <Text style={estilos.tituloErrorRecetas}>
+                      No se pudieron cargar las recetas
+                    </Text>
 
-                      <View style={estilos.datosReceta}>
-                        <Text style={estilos.nombreReceta}>
-                          Receta médica N.° {receta.receta_id}
-                        </Text>
-
-                        <Text style={estilos.subtextoReceta}>
-                          Fecha: {fechaLegible(receta.fecha_registro)}
-                        </Text>
-
-                        {!!receta.diagnostico && (
-                          <Text
-                            style={estilos.detalleRecetaTexto}
-                            numberOfLines={2}
-                          >
-                            Diagnóstico: {receta.diagnostico}
-                          </Text>
-                        )}
-
-                        {!!receta.recomendaciones && (
-                          <Text
-                            style={estilos.detalleRecetaTexto}
-                            numberOfLines={2}
-                          >
-                            Recomendaciones: {receta.recomendaciones}
-                          </Text>
-                        )}
-                      </View>
-                    </View>
+                    <Text style={estilos.textoErrorRecetas}>
+                      {errorRecetas}
+                    </Text>
 
                     <Pressable
-                      accessibilityRole="button"
-                      style={estilos.botonVerReceta}
-                      onPress={() => abrirDetalleReceta(receta)}
+                      style={estilos.botonReintentarRecetas}
+                      onPress={() => cargarRecetas(atencion.atencion_id)}
                     >
-                      <Text style={estilos.textoVerReceta}>
-                        Ver detalle de receta
-                      </Text>
-
-                      <Text style={estilos.flechaDetalle}>
-                        ›
+                      <Text style={estilos.textoReintentarRecetas}>
+                        Reintentar
                       </Text>
                     </Pressable>
                   </View>
-                ))
-              )}
-            </View>
+                ) : (
+                  recetas.map(receta => (
+                    <View
+                      key={String(receta.receta_id)}
+                      style={estilos.tarjetaReceta}
+                    >
+                      <View style={estilos.filaReceta}>
+                        <View style={estilos.iconoReceta}>
+                          <Text style={estilos.iconoRecetaTexto}>
+                            Rx
+                          </Text>
+                        </View>
 
-            {/* RF25: BOTÓN FINALIZAR */}
+                        <View style={estilos.datosReceta}>
+                          <Text style={estilos.nombreReceta}>
+                            Receta médica N.° {receta.receta_id}
+                          </Text>
+
+                          <Text style={estilos.subtextoReceta}>
+                            Fecha: {fechaLegible(receta.fecha_registro)}
+                          </Text>
+
+                          {!!receta.diagnostico && (
+                            <Text
+                              style={estilos.detalleRecetaTexto}
+                              numberOfLines={2}
+                            >
+                              Diagnóstico: {receta.diagnostico}
+                            </Text>
+                          )}
+
+                          {!!receta.recomendaciones && (
+                            <Text
+                              style={estilos.detalleRecetaTexto}
+                              numberOfLines={2}
+                            >
+                              Recomendaciones: {receta.recomendaciones}
+                            </Text>
+                          )}
+
+                          {(receta.detalle_receta ?? []).map((detalle, indice) => (
+                            <Text
+                              key={`${receta.receta_id}-med-${indice}`}
+                              style={estilos.detalleRecetaTexto}
+                              numberOfLines={2}
+                            >
+                              💊 {detalle?.medicamentos?.nombre_medicamento ?? 'Medicamento'}
+                              {[detalle?.dosis, detalle?.frecuencia, detalle?.duracion_tratamiento]
+                                .filter(Boolean)
+                                .length
+                                ? ` · ${[detalle?.dosis, detalle?.frecuencia, detalle?.duracion_tratamiento]
+                                    .filter(Boolean)
+                                    .join(' · ')}`
+                                : ''}
+                            </Text>
+                          ))}
+
+                          {receta.dieta ? (
+                            <Text style={estilos.detalleRecetaTexto} numberOfLines={2}>
+                              🥣 Dieta: {receta.dieta.tipo_dieta || 'Indicada'}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        style={estilos.botonVerReceta}
+                        onPress={() => abrirDetalleReceta(receta)}
+                      >
+                        <Text style={estilos.textoVerReceta}>
+                          Ver detalle
+                        </Text>
+
+                        <Text style={estilos.flechaDetalle}>
+                          ›
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ))
+                )}
+              </View>
+            )}
+
+            
+            {/* FINALIZAR */}
+
+            {mostrarBotonFinalizar && (
+              <View style={estilos.mensajeListaFinalizar}>
+                <Text style={estilos.tituloListaFinalizar}>
+                  ✓ Todas las actividades están cerradas
+                </Text>
+
+                <Text style={estilos.textoListaFinalizar}>
+                  No quedan actividades pendientes. Revisa la información
+                  y pulsa «Finalizar atención» cuando quieras cerrarla.
+                </Text>
+              </View>
+            )}
 
             {mostrarBotonFinalizar && (
               <Pressable
@@ -1346,16 +1570,12 @@ export default function DetalleAtencionScreen() {
           </>
         )}
 
-        {/* PIE DE PÁGINA */}
-
         <Text style={estilos.pie}>
           PetCare · Seguimiento de atención veterinaria
         </Text>
       </ScrollView>
 
-      {/* ========================================================
-          MODAL DE CONFIRMACIÓN DE FINALIZACIÓN
-      ======================================================== */}
+      {/* MODAL DE FINALIZACIÓN */}
 
       {modalFinalizacionVisible && (
         <View style={estilos.fondoModal}>
@@ -1381,7 +1601,7 @@ export default function DetalleAtencionScreen() {
               </Text>
 
               <Text style={estilos.resumenModalNumero}>
-                {actividades.length} de {actividades.length}
+                {actividadesVisibles.length} de {actividadesVisibles.length}
               </Text>
             </View>
 
@@ -1433,6 +1653,56 @@ export default function DetalleAtencionScreen() {
 // ============================================================
 
 const estilos = StyleSheet.create({
+
+  tarjetaConsulta: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E1E9E7',
+    padding: 16,
+    marginTop: 16,
+    marginBottom: 4,
+  },
+
+  encabezadoConsulta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+
+  textoConsulta: {
+    color: '#203432',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 2,
+  },
+
+  filaMedidas: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+
+  medida: {
+    flex: 1,
+    backgroundColor: '#F4F7F6',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+
+  valorMedida: {
+    color: '#12665E',
+    fontSize: 17,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+
+  espacioArriba: {
+    marginTop: 12,
+  },
+
   contenedor: {
     flex: 1,
     backgroundColor: C.fondo,
@@ -1493,7 +1763,7 @@ const estilos = StyleSheet.create({
 
   flechaVolver: {
     color: C.verde,
-    fontSize: 26,
+    fontSize: 25,
     fontWeight: '700',
   },
 
@@ -1523,11 +1793,12 @@ const estilos = StyleSheet.create({
     marginBottom: 22,
   },
 
-  idAtencion: {
+  nombreMascota: {
     color: C.texto,
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: '800',
     marginTop: 5,
+    marginBottom: 4,
   },
 
   separador: {
@@ -1540,14 +1811,14 @@ const estilos = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 12,
-    marginBottom: 12,
+    marginBottom: 14,
   },
 
   filaEstadoAtencion: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 14,
+    marginTop: 2,
   },
 
   etiquetaDato: {
@@ -1558,8 +1829,8 @@ const estilos = StyleSheet.create({
 
   valorDato: {
     color: C.texto,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '700',
     textAlign: 'right',
     flex: 1.4,
   },
@@ -1732,12 +2003,13 @@ const estilos = StyleSheet.create({
 
   botonVerDetalle: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     alignItems: 'center',
     marginTop: 13,
     paddingTop: 11,
     borderTopWidth: 1,
     borderTopColor: C.borde,
+    gap: 5,
   },
 
   textoVerDetalle: {
@@ -1836,9 +2108,7 @@ const estilos = StyleSheet.create({
     fontWeight: '800',
   },
 
-  // ----------------------------------------------------------
-  // SECCIÓN INDEPENDIENTE DE RECETAS
-  // ----------------------------------------------------------
+  // RECETAS
 
   seccionRecetas: {
     marginTop: 24,
@@ -2006,12 +2276,13 @@ const estilos = StyleSheet.create({
 
   botonVerReceta: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     alignItems: 'center',
     marginTop: 13,
     paddingTop: 11,
     borderTopWidth: 1,
     borderTopColor: C.borde,
+    gap: 5,
   },
 
   textoVerReceta: {
@@ -2020,9 +2291,7 @@ const estilos = StyleSheet.create({
     fontWeight: '800',
   },
 
-  // ----------------------------------------------------------
   // FINALIZACIÓN
-  // ----------------------------------------------------------
 
   mensajeListaFinalizar: {
     backgroundColor: C.verdeClaro,
@@ -2074,9 +2343,7 @@ const estilos = StyleSheet.create({
     marginTop: 25,
   },
 
-  // ----------------------------------------------------------
-  // MODAL DE FINALIZACIÓN
-  // ----------------------------------------------------------
+  // MODAL
 
   fondoModal: {
     position: 'absolute',

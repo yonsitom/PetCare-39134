@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/propietarios/fichaMascotaPropietario.jsx');
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -15,6 +17,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../services/supabase';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // Colores utilizados en la pantalla.
 const C = {
@@ -108,7 +111,7 @@ export default function FichaMascotaPropietario() {
 
       setMascota(datosMascota);
     } catch (error) {
-      console.error('Error al cargar la ficha de mascota:', error);
+      log.error('Error al cargar la ficha de mascota:', error);
 
       Alert.alert(
         'Error',
@@ -177,7 +180,11 @@ export default function FichaMascotaPropietario() {
     <SafeAreaView style={styles.contenedor}>
       {/* Encabezado oficial de PetCare. */}
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Propietarios', ruta: '/propietarios' },
+          { etiqueta: 'Ficha de la mascota' },
+        ]}
         onAbrirMenu={abrirMenu}
         onAbrirNotificaciones={abrirNotificaciones}
       />
@@ -195,15 +202,7 @@ export default function FichaMascotaPropietario() {
       >
         {/* Título y botón de retroceso en la misma fila. */}
         <View style={styles.filaTitulo}>
-          <TouchableOpacity
-            style={styles.botonRetroceso}
-            onPress={volverAPropietario}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Regresar a la ficha del propietario"
-          >
-            <Text style={styles.iconoRetroceso}>‹</Text>
-          </TouchableOpacity>
+          <BotonVolver onPress={volverAPropietario} />
 
           <View style={styles.contenedorTitulo}>
             <Text style={styles.titulo}>Ficha de mascota</Text>

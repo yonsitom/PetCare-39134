@@ -1,5 +1,7 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/propietarios/index.jsx');
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +14,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 
 import { supabase } from '../../services/supabase';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
@@ -23,6 +25,7 @@ import {
   consultarPropietarios,
   consultarMascotasPorPropietario,
 } from '../../dao/propietario/propietarioDAO';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -76,7 +79,7 @@ export default function PantallaPropietarios() {
         .maybeSingle();
 
       if (error || !perfil) {
-        console.error('Error al consultar perfil:', error);
+        log.error('Error al consultar perfil:', error);
         Alert.alert(
           'Error',
           'No se pudo cargar la información de tu perfil.'
@@ -105,7 +108,7 @@ export default function PantallaPropietarios() {
 
       setRolUsuario(perfil.rol || '');
     } catch (error) {
-      console.error('Error al cargar perfil:', error);
+      log.error('Error al cargar perfil:', error);
     }
   }, []);
 
@@ -115,7 +118,9 @@ export default function PantallaPropietarios() {
     setErrorCarga('');
 
     try {
-      const resultado = await consultarPropietarios();
+      // Solo propietarios activos: un propietario desactivado desde
+      // el panel administrativo deja de verse en este módulo.
+      const resultado = await consultarPropietarios({ estado: 'Activo' });
       const lista = Array.isArray(resultado) ? resultado : [];
 
       setPropietarios(lista);
@@ -133,7 +138,7 @@ export default function PantallaPropietarios() {
               ? mascotas.length
               : 0;
           } catch (error) {
-            console.error(
+            log.error(
               `Error al consultar mascotas del propietario ${id}:`,
               error
             );
@@ -144,7 +149,7 @@ export default function PantallaPropietarios() {
 
       setCantidadesMascotas(cantidades);
     } catch (error) {
-      console.error('Error al cargar propietarios:', error);
+      log.error('Error al cargar propietarios:', error);
       setErrorCarga(
         'No se pudo cargar la lista de propietarios. Intente nuevamente.'
       );
@@ -153,10 +158,15 @@ export default function PantallaPropietarios() {
     }
   }, []);
 
-  useEffect(() => {
-    cargarPerfil();
-    cargarPropietarios();
-  }, [cargarPerfil, cargarPropietarios]);
+  // Se recarga cada vez que la pantalla recibe el foco: si un
+  // propietario se desactivó en el panel administrativo, al volver
+  // aquí ya no aparece.
+  useFocusEffect(
+    useCallback(() => {
+      cargarPerfil();
+      cargarPropietarios();
+    }, [cargarPerfil, cargarPropietarios])
+  );
 
   // Filtra por nombre, apellido, DNI, teléfono o correo.
   const propietariosFiltrados = propietarios.filter((propietario) => {
@@ -225,8 +235,11 @@ export default function PantallaPropietarios() {
       />
 
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: mostrarFormulario ? 'Registrar propietario' : 'Propietarios' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
-        onAbrirNotificaciones={() => {}}
       />
 
       <ScrollView
@@ -235,31 +248,11 @@ export default function PantallaPropietarios() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={estilos.ruta}>
-          <TouchableOpacity
-            onPress={() => router.replace('/inicio')}
-            accessibilityRole="button"
-          >
-            <Text style={estilos.textoRuta}>Inicio</Text>
-          </TouchableOpacity>
-
-          <Text style={estilos.separadorRuta}>/</Text>
-
-          <Text style={estilos.rutaActual}>
-            {mostrarFormulario ? 'Registrar propietario' : 'Propietarios'}
-          </Text>
-        </View>
 
         {mostrarFormulario ? (
           <>
             <View style={estilos.encabezadoSeccion}>
-              <TouchableOpacity
-                style={estilos.botonVolver}
-                onPress={volverALista}
-                accessibilityLabel="Volver a propietarios"
-              >
-                <Text style={estilos.iconoVolver}>‹</Text>
-              </TouchableOpacity>
+              <BotonVolver onPress={volverALista} />
 
               <View style={estilos.titulos}>
                 <Text style={estilos.titulo}>Registrar propietario</Text>
@@ -280,13 +273,7 @@ export default function PantallaPropietarios() {
         ) : (
           <>
             <View style={estilos.encabezadoSeccion}>
-              <TouchableOpacity
-                style={estilos.botonVolver}
-                onPress={() => router.replace('/inicio')}
-                accessibilityLabel="Volver a Inicio"
-              >
-                <Text style={estilos.iconoVolver}>‹</Text>
-              </TouchableOpacity>
+              <BotonVolver onPress={() => router.replace('/inicio')} />
 
               <View style={estilos.titulos}>
                 <Text style={estilos.titulo}>Propietarios</Text>

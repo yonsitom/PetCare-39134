@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/administracion/indicadoresHistoricosService.js');
 
 import {
   consultarAtencionesHistoricasDAO,
@@ -195,7 +197,7 @@ export const consultarIndicadoresHistoricos = async (
       throw error;
     }
 
-    console.error(
+    log.error(
       'Error en consultarIndicadoresHistoricos:',
       error
     );
@@ -237,7 +239,7 @@ export const consultarDetalleIndicadorHistorico = async (
       throw error;
     }
 
-    console.error(
+    log.error(
       'Error en consultarDetalleIndicadorHistorico:',
       error
     );

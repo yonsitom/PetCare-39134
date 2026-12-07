@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import BotonVolver from '../layout/BotonVolver';
 
 // Colores utilizados en la interfaz de PetCare.
 const C = {
@@ -210,13 +211,7 @@ export default function DetalleMascota({
 
       {/* Encabezado de la pantalla. */}
       <View style={styles.encabezado}>
-        <TouchableOpacity
-          style={styles.botonVolverIcono}
-          onPress={onVolver}
-          accessibilityLabel="Volver a la ficha de la mascota"
-        >
-          <Text style={styles.flechaVolver}>‹</Text>
-        </TouchableOpacity>
+        <BotonVolver onPress={onVolver} />
 
         <View style={styles.encabezadoTexto}>
           <Text style={styles.titulo}>

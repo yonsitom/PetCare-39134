@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/atencion/actividadesServicio.js');
 
 /**
  * PETCARE - SERVICIO DE ACTIVIDADES
@@ -8,6 +10,8 @@
 import {
   consultarActividadesPorEstado,
   consultarActividadesPorAtencion,
+  suscribirCambiosAtencion,
+  cancelarSuscripcionAtencion,
   consultarActividadPorId,
   actualizarEstadoActividad,
   reactivarActividad,
@@ -21,6 +25,8 @@ import {
   verificarAtencionListaParaFinalizar,
   finalizarAtencionSiCorresponde,
 } from '../../dao/actividades/actividadesDAO';
+
+import { calcularProgresoAtencion } from './progresoAtencion';
 
 import {
   consultarDatosConsulta as consultarDatosConsultaDAO,
@@ -41,40 +47,8 @@ function validarIdentificador(valor, nombre = 'Identificador') {
   return id;
 }
 
-function normalizarFechaPrevista(valor) {
-  if (typeof valor !== 'string' || !valor.trim()) {
-    throw new Error('La fecha prevista es obligatoria.');
-  }
-
-  const fecha = valor.trim();
-  let anio;
-  let mes;
-  let dia;
-
-  if (/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
-    [anio, mes, dia] = fecha.split('-').map(Number);
-  } else if (/^\d{2}\/\d{2}\/\d{4}$/.test(fecha)) {
-    [dia, mes, anio] = fecha.split('/').map(Number);
-  } else {
-    throw new Error('La fecha prevista no es válida.');
-  }
-
-  const comprobacion = new Date(Date.UTC(anio, mes - 1, dia));
-
-  if (
-    comprobacion.getUTCFullYear() !== anio ||
-    comprobacion.getUTCMonth() !== mes - 1 ||
-    comprobacion.getUTCDate() !== dia
-  ) {
-    throw new Error('La fecha prevista no es válida.');
-  }
-
-  return [
-    String(anio).padStart(4, '0'),
-    String(mes).padStart(2, '0'),
-    String(dia).padStart(2, '0'),
-  ].join('-');
-}
+// La fecha de cada actividad ya no se registra aquí: se coordina
+// en el módulo Citas (fecha y hora de la cita).
 
 function obtenerFechaActualLima() {
   const partes = new Intl.DateTimeFormat('en-CA', {
@@ -93,29 +67,13 @@ function obtenerFechaActualLima() {
   return `${valores.year}-${valores.month}-${valores.day}`;
 }
 
-function validarModoProgramacion(datos, fechaPrevista) {
+// "Realizar hoy" u "Otra fecha" es solo una opción: no lleva fecha.
+function validarModoProgramacion(datos) {
   if (datos.modo_programacion === undefined) return;
 
   const modo = String(datos.modo_programacion).trim().toUpperCase();
-  const hoy = obtenerFechaActualLima();
 
-  if (modo === 'HOY') {
-    if (fechaPrevista !== hoy) {
-      throw new Error(
-        'La actividad configurada para realizar hoy debe tener la fecha actual.'
-      );
-    }
-    return;
-  }
-
-  if (modo === 'FUTURA') {
-    if (fechaPrevista <= hoy) {
-      throw new Error(
-        'La fecha programada debe ser posterior al día de hoy.'
-      );
-    }
-    return;
-  }
+  if (modo === 'HOY' || modo === 'FUTURA') return;
 
   throw new Error('El modo de programación no es válido.');
 }
@@ -197,7 +155,7 @@ function normalizarDetalle(datos) {
         return convertido;
       }
     } catch (error) {
-      console.warn('[PetCare] No se pudo interpretar el detalle:', error);
+      log.warn('[PetCare] No se pudo interpretar el detalle:', error);
     }
   }
 
@@ -375,7 +333,7 @@ export async function obtenerDetalleActividadServicio(actividadId) {
       datos_especificos: datosEspecificos,
     };
   } catch (error) {
-    console.error('[PetCare] Error obteniendo detalle de actividad:', error);
+    log.error('[PetCare] Error obteniendo detalle de actividad:', error);
     throw error;
   }
 }
@@ -423,11 +381,20 @@ export async function cambiarEstadoActividadServicio(
           : null,
     };
   } catch (error) {
-    console.error('[PetCare] Error cambiando estado de actividad:', error);
+    log.error('[PetCare] Error cambiando estado de actividad:', error);
     throw error;
   }
 }
 
+/**
+ * Reactivar (No realizada -> Pendiente) en UNA operación:
+ *   1. Se guarda el nuevo estado de la actividad (DAO).
+ *   2. Se vuelven a leer las actividades de la atención y se
+ *      recalcula, con la función única calcularProgresoAtencion,
+ *      el avance y el estado de la atención.
+ * La vista recibe todo junto y actualiza la barra de progreso y
+ * las tarjetas sin recargar la app.
+ */
 export async function reactivarActividadServicio(actividadId) {
   const id = validarIdentificador(actividadId, 'La actividad');
   const resultado = await reactivarActividad(id);
@@ -436,7 +403,26 @@ export async function reactivarActividadServicio(actividadId) {
     throw new Error('No se pudo reactivar la actividad.');
   }
 
-  return { ...resultado, fecha_completada: null };
+  const actividad = { ...resultado, estado: 'Pendiente', motivo_no_realizada: null, fecha_completada: null };
+
+  let progreso = null;
+
+  if (resultado.atencion_id) {
+    try {
+      const actividades = await consultarActividadesPorAtencion(resultado.atencion_id);
+      // La actividad recién reactivada se toma con su estado nuevo.
+      const actualizadas = (Array.isArray(actividades) ? actividades : []).map((item) =>
+        Number(item?.actividad_id) === Number(id) ? { ...item, estado: 'Pendiente' } : item
+      );
+
+      progreso = calcularProgresoAtencion(actualizadas, { estadoAtencion: 'Activa' });
+    } catch (error) {
+      // El estado ya quedó guardado; la vista recargará el avance.
+      log.warn('[PetCare] No se pudo recalcular el avance tras reactivar:', error?.message);
+    }
+  }
+
+  return { ...actividad, progreso };
 }
 
 /* ============================================================
@@ -462,7 +448,7 @@ export async function verificarAtencionListaParaFinalizarServicio(
 
     return resultado;
   } catch (error) {
-    console.error('[PetCare RF26] Error verificando atención:', error);
+    log.error('[PetCare RF26] Error verificando atención:', error);
     throw error;
   }
 }
@@ -488,7 +474,7 @@ export async function finalizarAtencionServicio(atencionId) {
 
     return resultado;
   } catch (error) {
-    console.error('[PetCare RF25] Error finalizando atención:', error);
+    log.error('[PetCare RF25] Error finalizando atención:', error);
     throw error;
   }
 }
@@ -629,7 +615,10 @@ function validarOrganosEcografia(organosRecibidos) {
   });
 }
 
-function validarDetalleEcografia(detalle) {
+function validarDetalleEcografia(
+  detalle,
+  { exigirHallazgos = true } = {}
+) {
   validarObjeto(
     detalle,
     'Los datos de la ecografía no son válidos.'
@@ -639,11 +628,12 @@ function validarDetalleEcografia(detalle) {
     detalle.organos
   );
 
+  // Los hallazgos solo son obligatorios al registrar.
   const hallazgos = String(
     detalle.hallazgos ?? ''
   ).trim();
 
-  if (!hallazgos) {
+  if (exigirHallazgos && !hallazgos) {
     throw new Error(
       'Ingrese los hallazgos de la ecografía.'
     );
@@ -656,10 +646,19 @@ function validarDetalleEcografia(detalle) {
 
   const detalleNormalizado = {
     ...detalle,
-    hallazgos,
     organos,
     mediciones_especificas: medicionesEspecificas,
   };
+
+  // No sobrescribir ni eliminar los hallazgos existentes.
+  if (
+    Object.prototype.hasOwnProperty.call(
+      detalle,
+      'hallazgos'
+    )
+  ) {
+    detalleNormalizado.hallazgos = detalle.hallazgos;
+  }
 
   for (const campo of ['motivo', 'indicaciones']) {
     if (detalle[campo] !== undefined) {
@@ -683,7 +682,6 @@ function validarDetalleEcografia(detalle) {
 
   return detalleNormalizado;
 }
-
 async function prepararActividadEcografia(datos) {
   const tipos = await consultarTiposActividad();
 
@@ -711,14 +709,34 @@ async function prepararActividadEcografia(datos) {
     tipo_id: validarIdentificador(datos.tipo_id, 'El tipo de actividad'),
     tipo_codigo: tipoEcografia.codigo,
     tipo: tipoEcografia.nombre,
-    fecha_prevista: normalizarFechaPrevista(datos.fecha_prevista),
     observaciones: String(datos.observaciones ?? '').trim(),
     estado: 'Pendiente',
     eliminado: false,
-    detalle: validarDetalleEcografia(
-      normalizarDetalle(datos.detalle)
-    ),
+    // Al programar una ecografía todavía no hay hallazgos:
+    // se registran después (RF55). Solo se exigen si el
+    // formulario envía el campo (por ejemplo, vacío).
+    detalle: (() => {
+      const detalle = normalizarDetalle(datos.detalle);
+
+      return validarDetalleEcografia(detalle, {
+        exigirHallazgos: Object.prototype.hasOwnProperty.call(
+          detalle,
+          'hallazgos'
+        ),
+      });
+    })(),
   };
+}
+
+function obtenerIdActividadRegistrada(resultado) {
+  const candidato = Array.isArray(resultado) ? resultado[0] : resultado;
+  const id = Number(
+    candidato?.actividad_id ??
+      candidato?.actividad?.actividad_id ??
+      candidato?.data?.actividad_id
+  );
+
+  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 /* ============================================================
@@ -738,8 +756,7 @@ export async function registrarActividadServicio(datos) {
     'Debes seleccionar el tipo de actividad.'
   );
 
-  const fechaPrevista = normalizarFechaPrevista(datos.fecha_prevista);
-  validarModoProgramacion(datos, fechaPrevista);
+  validarModoProgramacion(datos);
 
   const codigoTipo = normalizarCodigoTipo(datos);
   const detalleRecibido = normalizarDetalle(datos.detalle);
@@ -755,7 +772,6 @@ export async function registrarActividadServicio(datos) {
       ...datos,
       atencion_id: atencionId,
       tipo_id: tipoId,
-      fecha_prevista: fechaPrevista,
       estado: 'Pendiente',
       eliminado: false,
       detalle: detalleRecibido,
@@ -766,7 +782,6 @@ export async function registrarActividadServicio(datos) {
       atencion_id: atencionId,
       tipo_id: tipoId,
       tipo_codigo: codigoTipo,
-      fecha_prevista: fechaPrevista,
       estado: 'Pendiente',
       eliminado: false,
     };
@@ -840,21 +855,42 @@ export async function registrarActividadServicio(datos) {
       );
     }
 
+    // Regla de programación:
+    // - "Realizar hoy"  -> se registra Pendiente y la pantalla pide
+    //                      la EVOLUCIÓN; solo al guardarla queda
+    //                      realizada (si se cancela, sigue Pendiente).
+    // - "Otra fecha"    -> queda Pendiente y se confirma desde Citas.
+    // La ecografía de hoy queda Pendiente porque sus hallazgos se
+    // registran después (RF55).
+    const modo = String(datos.modo_programacion ?? '')
+      .trim()
+      .toUpperCase();
+
+    if (modo === 'HOY' && !esEcografia) {
+      const actividadId = obtenerIdActividadRegistrada(resultado);
+
+      if (actividadId && resultado && typeof resultado === 'object') {
+        resultado.requiere_evolucion = true;
+        resultado.actividad_id_registrada = actividadId;
+      }
+    }
+
     return resultado;
   } catch (error) {
-    console.error('[PetCare] Error al registrar actividad:', error);
+    log.error('[PetCare] Error al registrar actividad:', error);
 
     if (esEcografia) {
       const erroresValidacion = [
-        'Agregue al menos un órgano evaluado.',
-        'Este órgano ya fue agregado a la ecografía.',
-        'Ingrese mediciones con un formato válido.',
-        'Ingrese el nombre de cada medición.',
-        'El nombre del órgano seleccionado no es válido.',
-        'El tipo del órgano seleccionado no es válido.',
-        'Ingrese el motivo de la ecografía.',
-        'Ingrese las indicaciones de la ecografía.',
-      ];
+  'Agregue al menos un órgano evaluado.',
+  'Este órgano ya fue agregado a la ecografía.',
+  'Ingrese mediciones con un formato válido.',
+  'Ingrese el nombre de cada medición.',
+  'El nombre del órgano seleccionado no es válido.',
+  'El tipo del órgano seleccionado no es válido.',
+  'Ingrese el motivo de la ecografía.',
+  'Ingrese las indicaciones de la ecografía.',
+  'Ingrese los hallazgos de la ecografía.',
+];
 
       if (erroresValidacion.includes(error?.message)) {
         throw error;
@@ -873,48 +909,14 @@ export async function registrarActividadServicio(datos) {
    RF39 - PORCENTAJE DE AVANCE
    ============================================================ */
 
-function calcularPorcentajeProcesado(
-  completadas,
-  noRealizadas,
-  total
-) {
-  if (total === 0) return 0;
-
-  return Number(
-    (((completadas + noRealizadas) / total) * 100).toFixed(2)
-  );
-}
-
 export async function calcularPorcentajeAvanceServicio(atencionId) {
   const id = validarIdentificador(atencionId, 'La atención');
   const actividades = await obtenerActividadesPorAtencion(id);
 
-  const total = actividades.length;
-  const completadas = actividades.filter(
-    (actividad) => actividad.estado === 'Completada'
-  ).length;
-  const pendientes = actividades.filter(
-    (actividad) => actividad.estado === 'Pendiente'
-  ).length;
-  const noRealizadas = actividades.filter(
-    (actividad) => actividad.estado === 'No realizada'
-  ).length;
-
-  return {
-    actividades,
-    total,
-    completadas,
-    pendientes,
-    noRealizadas,
-    porcentaje: calcularPorcentajeProcesado(
-      completadas,
-      noRealizadas,
-      total
-    ),
-  };
+  return calcularProgresoAtencion(actividades);
 }
 
-export async function obtenerActividadesYPorcentajeAvance(atencionId) {
+export async function obtenerActividadesYPorcentajeAvance(atencionId, opciones = {}) {
   const id = validarIdentificador(atencionId, 'La atención');
 
   try {
@@ -924,35 +926,10 @@ export async function obtenerActividadesYPorcentajeAvance(atencionId) {
       throw new Error('Respuesta inválida del DAO.');
     }
 
-    const validas = actividades.filter(
-      (actividad) => actividad && actividad.eliminado !== true
-    );
-
-    const total = validas.length;
-    const completadas = validas.filter(
-      (actividad) => actividad.estado === 'Completada'
-    ).length;
-    const pendientes = validas.filter(
-      (actividad) => actividad.estado === 'Pendiente'
-    ).length;
-    const noRealizadas = validas.filter(
-      (actividad) => actividad.estado === 'No realizada'
-    ).length;
-
-    return {
-      actividades: validas,
-      total,
-      completadas,
-      pendientes,
-      noRealizadas,
-      porcentaje: calcularPorcentajeProcesado(
-        completadas,
-        noRealizadas,
-        total
-      ),
-    };
+    // Misma regla en toda la app (ver progresoAtencion.js).
+    return calcularProgresoAtencion(actividades, opciones);
   } catch (error) {
-    console.error('[PetCare] Error al calcular avance:', error);
+    log.error('[PetCare] Error al calcular avance:', error);
 
     throw new Error(
       'No se pudieron consultar las actividades para calcular el avance.'
@@ -1102,19 +1079,8 @@ export async function editarActividadServicio(actividadId, datos) {
       validarDescripcionActividad(descripcionRecibida);
   }
 
-  const fechaRecibida =
-    datos.fechaPrevista ?? datos.fecha_prevista;
-
-  if (fechaRecibida !== undefined) {
-    const fechaPrevista = normalizarFechaPrevista(fechaRecibida);
-    validarModoProgramacion(datos, fechaPrevista);
-    datosActualizacion.fecha_prevista = fechaPrevista;
-  } else if (datos.modo_programacion !== undefined) {
-    const fechaActual = normalizarFechaPrevista(
-      actividadActual.fecha_prevista
-    );
-    validarModoProgramacion(datos, fechaActual);
-  }
+  // La fecha ya no se edita aquí (se coordina en Citas).
+  validarModoProgramacion(datos);
 
   if (datos.detalle !== undefined) {
     const detalleActual = normalizarDetalle(actividadActual.detalle);
@@ -1125,10 +1091,13 @@ export async function editarActividadServicio(actividadId, datos) {
       ...detalleNuevo,
     };
 
-    datosActualizacion.detalle =
-      codigoTipo === 'ECOGRAFIA'
-        ? validarDetalleEcografia(detalleCombinado)
-        : detalleCombinado;
+datosActualizacion.detalle =
+  codigoTipo === 'ECOGRAFIA'
+    ? validarDetalleEcografia(
+        detalleCombinado,
+        { exigirHallazgos: false }
+      )
+    : detalleCombinado;
   }
 
   if (datos.medicamentos !== undefined) {
@@ -1217,7 +1186,7 @@ export async function editarActividadServicio(actividadId, datos) {
 
     return actividadActualizada;
   } catch (error) {
-    console.error('[PetCare] Error al editar actividad:', error);
+    log.error('[PetCare] Error al editar actividad:', error);
     throw error;
   }
 }
@@ -1247,4 +1216,15 @@ export async function consultarActividadesPorAtencionServicio(atencionId) {
 
 export async function obtenerDatosConsultaServicio(actividadId) {
   return consultarDatosConsultaServicio(actividadId);
+}
+// ============================================================
+// SINCRONIZACIÓN EN TIEMPO REAL
+// ============================================================
+
+export function suscribirCambiosAtencionServicio(atencionId, callback) {
+  return suscribirCambiosAtencion(atencionId, callback);
+}
+
+export function cancelarSuscripcionAtencionServicio(suscripcion) {
+  return cancelarSuscripcionAtencion(suscripcion);
 }

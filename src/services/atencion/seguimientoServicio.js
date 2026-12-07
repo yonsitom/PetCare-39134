@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/atencion/seguimientoServicio.js');
 /**
  * ============================================================
  * PETCARE — SERVICIO DE SEGUIMIENTO
@@ -37,7 +39,7 @@ import {
   obtenerCitasPorMascotaServicio,
   obtenerActividadesPendientesProgramacionServicio,
   programarCitaConActividades,
-} from '../servicios/citasServicio';
+} from '../citas/citasServicio';
 
 // ============================================================
 // CONSTANTES
@@ -92,7 +94,7 @@ export async function buscarMascotasSeguimiento(termino) {
 
     return Array.isArray(mascotas) ? mascotas : [];
   } catch (error) {
-    console.error('RF20: error buscando mascotas:', error);
+    log.error('RF20: error buscando mascotas:', error);
     throw new Error(MENSAJE_ERROR_BUSQUEDA);
   }
 }
@@ -105,7 +107,7 @@ export async function obtenerMascotasSeguimiento() {
 
     return Array.isArray(mascotas) ? mascotas : [];
   } catch (error) {
-    console.error(
+    log.error(
       'RF20: error cargando mascotas para seguimiento:',
       error
     );
@@ -132,7 +134,7 @@ export async function obtenerHistorialMascota(numeroHistoria) {
 
     return Array.isArray(historial) ? historial : [];
   } catch (error) {
-    console.error('RF20: error consultando historial:', error);
+    log.error('RF20: error consultando historial:', error);
     throw new Error(MENSAJE_ERROR_HISTORIAL);
   }
 }
@@ -145,7 +147,7 @@ export async function obtenerActividadesSeguimiento() {
   try {
     return await consultarActividadesSeguimiento();
   } catch (error) {
-    console.error('Error en servicio de actividades:', error);
+    log.error('Error en servicio de actividades:', error);
 
     throw new Error(
       'No se pudieron cargar las actividades de seguimiento.'
@@ -157,7 +159,7 @@ export async function obtenerHistorialSeguimiento() {
   try {
     return await consultarHistorialSeguimiento();
   } catch (error) {
-    console.error('Error en servicio de historial:', error);
+    log.error('Error en servicio de historial:', error);
 
     throw new Error(
       'No se pudo cargar el historial de atención.'
@@ -204,7 +206,7 @@ export function crearSeguimientoService(repositorio) {
           atencionId
         );
     } catch (error) {
-      console.error('RF40: error consultando actividades:', error);
+      log.error('RF40: error consultando actividades:', error);
 
       throw new Error(
         'No se pudieron consultar las actividades de la atención. Intente nuevamente.'
@@ -271,7 +273,7 @@ export function crearSeguimientoService(repositorio) {
           atencionId
         );
     } catch (error) {
-      console.error('RF40: error consultando detalle:', error);
+      log.error('RF40: error consultando detalle:', error);
 
       throw new Error(
         'No se pudo consultar el detalle de la actividad. Intente nuevamente.'
@@ -387,7 +389,7 @@ export function crearActualizacionTiempoRealService(
       try {
         listener(estado);
       } catch (error) {
-        console.error(
+        log.error(
           'RF43: error notificando actualización:',
           error
         );
@@ -425,7 +427,7 @@ export function crearActualizacionTiempoRealService(
 
         historial = Array.isArray(resultado) ? resultado : [];
       } catch (error) {
-        console.error(
+        log.error(
           'RF43: error actualizando historial:',
           error
         );
@@ -490,7 +492,7 @@ export function crearActualizacionTiempoRealService(
           'No se pudo completar la actualización de la información.',
       };
 
-      console.error(
+      log.error(
         'RF43: error procesando actualización:',
         error
       );
@@ -510,7 +512,7 @@ export function crearActualizacionTiempoRealService(
       try {
         await repositorio.cancelarSuscripcion(suscripcion);
       } catch (error) {
-        console.error(
+        log.error(
           'RF43: error cancelando suscripción:',
           error
         );
@@ -578,7 +580,7 @@ export function crearActualizacionTiempoRealService(
         await suscripcion.ready;
       }
     } catch (error) {
-      console.error(
+      log.error(
         'RF43: no se pudo establecer la suscripción:',
         error
       );
@@ -590,7 +592,7 @@ export function crearActualizacionTiempoRealService(
         try {
           await repositorio.cancelarSuscripcion(suscripcion);
         } catch (errorCancelacion) {
-          console.error(
+          log.error(
             'RF43: error cancelando suscripción fallida:',
             errorCancelacion
           );

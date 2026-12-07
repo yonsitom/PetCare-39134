@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/components/propietarios/listaPropietarios.jsx');
 
 import React, {
   useCallback,
@@ -52,13 +54,13 @@ export default function ListaPropietarios({
       setMensajeError('');
 
       try {
-        const resultado = await consultarPropietarios();
+        const resultado = await consultarPropietarios({ estado: 'Activo' });
 
         setPropietarios(
           Array.isArray(resultado) ? resultado : []
         );
       } catch (error) {
-        console.error('Error al consultar propietarios:', error);
+        log.error('Error al consultar propietarios:', error);
 
         setMensajeError(
           'No se pudo consultar la información del propietario. Intente nuevamente.'

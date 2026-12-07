@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/components/mascotas/FormularioMascota.jsx');
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -365,7 +367,7 @@ export default function FormularioMascota({
           setPropietarios(data || []);
         }
       } catch (error) {
-        console.error(
+        log.error(
           'Error al cargar propietarios:',
           error
         );
@@ -544,7 +546,7 @@ export default function FormularioMascota({
         await onContinuar(datosMascota);
       }
     } catch (error) {
-      console.error(
+      log.error(
         'Error al enviar los datos de la mascota:',
         error
       );

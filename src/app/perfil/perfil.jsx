@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/perfil/perfil.jsx');
 // ============================================================
 // PETCARE
 // RF05: Consultar información del perfil.
@@ -60,7 +62,7 @@ export default function PerfilScreen() {
         setRolUsuario(data.rol || 'Usuario');
       }
     } catch (error) {
-      console.error(
+      log.error(
         'Error al cargar los datos del menú del perfil:',
         error
       );
@@ -95,7 +97,10 @@ export default function PerfilScreen() {
       />
 
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mi perfil' },
+        ]}
         onAbrirMenu={() => setMenuVisible(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(

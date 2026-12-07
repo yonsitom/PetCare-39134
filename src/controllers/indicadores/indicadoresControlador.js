@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/controllers/indicadores/indicadoresControlador.js');
 
 /**
  * ============================================================
@@ -115,7 +117,7 @@ export async function cargarIndicadores(filtros = {}) {
       mensaje: "Indicadores cargados correctamente.",
     };
   } catch (error) {
-    console.error(
+    log.error(
       "Error en cargarIndicadores:",
       error
     );

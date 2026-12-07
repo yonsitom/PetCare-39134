@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/components/layout/MenuLateralDerecho.jsx');
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -37,12 +39,12 @@ const C = {
 
 const OPCIONES_MENU = [
   { titulo: 'Inicio', ruta: '/inicio', glifo: '⌂' },
-  { titulo: 'Atenciones', ruta: '/atenciones/atenciones', glifo: '▤' },
-  { titulo: 'Propietarios', ruta: '/propietarios', glifo: '♙' },
+   { titulo: 'Propietarios', ruta: '/propietarios', glifo: '♙' },
   { titulo: 'Mascotas', ruta: '/mascotas', glifo: '♧' },
-  { titulo: 'Seguimiento', ruta: '/seguimiento', glifo: '↗' },
-  {
-    titulo: 'Administración',
+  { titulo: 'Atenciones', ruta: '/atenciones/atenciones', glifo: '▤' },
+  { titulo: 'Citas', ruta: '/citas', glifo: '▦' },
+ { titulo: 'Seguimiento', ruta: '/seguimiento', glifo: '↗' },
+  { titulo: 'Administración',
     ruta: '/administracion/administracion',
     soloAdministrador: true,
     glifo: '⚙',
@@ -57,6 +59,14 @@ function normalizarRol(rol) {
     .trim();
 }
 
+function esRolAdministrador(rol) {
+  const rolNormalizado = normalizarRol(rol);
+
+  return [
+    'administrador',
+    'admin',
+  ].includes(rolNormalizado);
+}
 function obtenerIniciales(nombre) {
   if (!nombre) return 'PC';
 
@@ -77,12 +87,18 @@ function obtenerIniciales(nombre) {
 
 export default function MenuLateralDerecho({
   visible,
-  onCerrar,
+  onCerrar: onCerrarProp,
+  onClose,
   nombreUsuario,
   rolUsuario,
   onCerrarSesion,
 }) {
   const pathname = usePathname();
+
+  // Acepta onCerrar u onClose: si la pantalla usa otro nombre,
+  // el menú igual se cierra (antes quedaba un velo invisible
+  // que bloqueaba toda la pantalla de Administración).
+  const onCerrar = onCerrarProp ?? onClose;
 
   const desplazamiento = useRef(
     new Animated.Value(ANCHO_MENU)
@@ -102,8 +118,7 @@ const [verificandoRol, setVerificandoRol] = useState(false);
   // El rol consultado directamente en Supabase tiene prioridad.
   const rolActual = rolVerificado || rolUsuario || '';
 
-  const esAdministrador =
-    normalizarRol(rolActual) === 'administrador';
+  const esAdministrador = esRolAdministrador(rolActual);
 
   const opcionesVisibles = OPCIONES_MENU.filter(
     (opcion) =>
@@ -115,30 +130,47 @@ const [verificandoRol, setVerificandoRol] = useState(false);
    * La información del perfil en Supabase tiene prioridad
    * sobre el rol enviado por la pantalla.
    */
-  async function consultarPerfilActual() {
+  const consultarPerfilActual = async () => {
+  // Recuperar la sesión persistida por Supabase.
   const {
-    data: { user },
-    error: errorUsuario,
-  } = await supabase.auth.getUser();
+    data: { session },
+    error: errorSesion,
+  } = await supabase.auth.getSession();
 
-  if (errorUsuario || !user) {
-    throw new Error('No se encontró una sesión activa.');
-  }
-
-  const { data: perfil, error } = await supabase
-    .from('perfiles')
-    .select('nombre_completo, rol, estado_cuenta')
-    .eq('perfil_id', user.id)
-    .maybeSingle();
-
-  if (error || !perfil) {
+  if (errorSesion) {
     throw new Error(
-      'No se pudo consultar el perfil del usuario.'
+      `Error al recuperar la sesión: ${errorSesion.message}`
     );
   }
 
+  const usuarioId = session?.user?.id;
+
+  if (!usuarioId) {
+    throw new Error(
+      'No se encontró una sesión activa. Inicia sesión nuevamente.'
+    );
+  }
+
+  // Consultar el perfil del usuario autenticado.
+  const { data: perfil, error } = await supabase
+    .from('perfiles')
+    .select('nombre_completo, rol, estado_cuenta')
+    .eq('perfil_id', usuarioId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(
+      `No se pudo consultar el perfil: ${error.message}`
+    );
+  }
+
+  if (!perfil) {
+    throw new Error('No se encontró el perfil del usuario.');
+  }
+
   if (
-    normalizarRol(perfil.estado_cuenta) !== 'activo'
+    String(perfil.estado_cuenta || '').trim().toLowerCase() !==
+    'activo'
   ) {
     throw new Error('Tu cuenta no se encuentra activa.');
   }
@@ -147,7 +179,7 @@ const [verificandoRol, setVerificandoRol] = useState(false);
   setRolVerificado(perfil.rol || '');
 
   return perfil;
-}
+};
   /**
    * Al abrir el menú:
    * 1. Ejecuta la animación.
@@ -188,7 +220,7 @@ const [verificandoRol, setVerificandoRol] = useState(false);
       } catch (error) {
         if (componenteActivo) {
           setRolVerificado('');
-          console.error(
+          log.error(
             'Error al verificar el rol del menú:',
             error.message
           );
@@ -219,10 +251,9 @@ const [verificandoRol, setVerificandoRol] = useState(false);
         duration: 220,
         useNativeDriver: true,
       }),
-    ]).start(({ finished }) => {
-      if (finished) {
-        onCerrar?.();
-      }
+    ]).start(() => {
+      // Se cierra siempre, aunque la animación se interrumpa.
+      onCerrar?.();
     });
   }
 
@@ -235,21 +266,18 @@ const [verificandoRol, setVerificandoRol] = useState(false);
 
     try {
       if (opcion.soloAdministrador) {
-        setVerificandoRol(true);
+  setVerificandoRol(true);
 
-        const perfil = await consultarPerfilActual();
+  const perfil = await consultarPerfilActual();
 
-        if (
-          normalizarRol(perfil.rol) !== 'administrador'
-        ) {
-          Alert.alert(
-            'Acceso restringido',
-            'Solo el administrador puede acceder a esta sección.'
-          );
-          return;
-        }
-      }
-
+  if (!esRolAdministrador(perfil.rol)) {
+    Alert.alert(
+      'Acceso restringido',
+      'Solo el administrador puede acceder a esta sección.'
+    );
+    return;
+  }
+}
       cerrarMenu();
 
       setTimeout(() => {

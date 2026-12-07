@@ -67,7 +67,7 @@ export function crearControladorInicio({
 
   /**
    * RF08:
-   * Consulta actividades pendientes según su fecha prevista,
+   * Consulta actividades pendientes según la fecha de su cita,
    * tengan o no una cita asociada.
    *
    * "Pendiente de programación" debe determinarse a partir

@@ -1,5 +1,13 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/propietarioAdmin/gestionPropietarios.jsx');
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useRef,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,6 +29,7 @@ import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
 
 import propietarioControlador from '../../controllers/propietarios/propietarioControlador';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   fondo: '#F4F7F6',
@@ -116,7 +125,7 @@ function mensajeError(error) {
   const mensaje = error?.message || 'Ocurrió un error inesperado.';
 
   if (/permission denied|row-level security|rls/i.test(mensaje)) {
-    return 'No tienes permisos para realizar esta operación. Verifica las políticas de acceso de Supabase.';
+    return 'No tienes permisos para realizar esta operación. Consulta con el administrador del sistema.';
   }
 
   return mensaje;
@@ -132,6 +141,11 @@ export default function GestionPropietarios() {
   const [errorBusqueda, setErrorBusqueda] = useState('');
 
   const [filtro, setFiltro] = useState('Todos');
+
+  // El filtro Activos/Inactivos se aplica en la consulta a Supabase
+  // (no solo en pantalla). Se guarda en una referencia para que
+  // cargarPropietarios siempre use el filtro elegido.
+  const filtroRef = useRef(filtro);
 
   const [propietarioSeleccionado, setPropietarioSeleccionado] = useState(null);
   const [mostrarDetalle, setMostrarDetalle] = useState(false);
@@ -168,7 +182,16 @@ export default function GestionPropietarios() {
     }
 
     try {
-      const respuesta = await propietarioControlador.listarPropietarios();
+      const estadoConsulta =
+        filtroRef.current === 'Activos'
+          ? 'Activo'
+          : filtroRef.current === 'Inactivos'
+            ? 'Inactivo'
+            : undefined;
+
+      const respuesta = await propietarioControlador.listarPropietarios({
+        estado: estadoConsulta,
+      });
 
       if (!respuesta?.exito) {
         throw respuesta?.error || new Error(
@@ -195,7 +218,7 @@ export default function GestionPropietarios() {
         );
       });
     } catch (error) {
-      console.error('Error al cargar propietarios:', error);
+      log.error('Error al cargar propietarios:', error);
 
       Alert.alert(
         'Error al cargar',
@@ -248,7 +271,7 @@ export default function GestionPropietarios() {
       );
 
       setRolUsuario(perfil.rol || '');
-console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
+log.debug('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
 
       if (perfil.estado_cuenta !== 'Activo') {
         Alert.alert(
@@ -282,7 +305,7 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
 
       await cargarPropietarios();
     } catch (error) {
-      console.error('Error al verificar el perfil:', error);
+      log.error('Error al verificar el perfil:', error);
 
       Alert.alert(
         'Error',
@@ -296,6 +319,14 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
   useEffect(() => {
     cargarPerfil();
   }, [cargarPerfil]);
+
+  // Al cambiar el filtro se vuelve a consultar con ese estado.
+  useEffect(() => {
+    if (filtroRef.current === filtro) return;
+
+    filtroRef.current = filtro;
+    cargarPropietarios(false);
+  }, [filtro, cargarPropietarios]);
 
   /**
    * Filtros locales.
@@ -459,7 +490,7 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
       // Se actualiza el listado con los datos reales de Supabase.
       await cargarPropietarios(false);
     } catch (error) {
-      console.error(
+      log.error(
         'Error al cambiar estado del propietario:',
         error
       );
@@ -518,6 +549,20 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
       />
 
       <EncabezadoPetCare
+        migas={
+          mostrarDetalle
+            ? [
+                { etiqueta: 'Inicio', ruta: '/inicio' },
+                { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+                { etiqueta: 'Gestión de propietarios', onPress: volverAlListado },
+                { etiqueta: 'Información del propietario' },
+              ]
+            : [
+                { etiqueta: 'Inicio', ruta: '/inicio' },
+                { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+                { etiqueta: 'Gestión de propietarios' },
+              ]
+        }
         onAbrirMenu={() => setMenuAbierto(true)}
       />
 
@@ -528,35 +573,9 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.ruta}>
-            <TouchableOpacity
-              onPress={() =>
-                router.replace('/administracion/administracion')
-              }
-            >
-              <Text style={styles.textoRuta}>Inicio</Text>
-            </TouchableOpacity>
-
-            <Text style={styles.separadorRuta}> / </Text>
-
-            <TouchableOpacity
-              onPress={() =>
-                router.replace('/administracion/administracion')
-              }
-            >
-              <Text style={styles.textoRuta}>Administración</Text>
-            </TouchableOpacity>
-          </View>
 
           <View style={styles.encabezadoPagina}>
-            <TouchableOpacity
-              style={styles.botonRegresar}
-              onPress={() =>
-                router.replace('/administracion/administracion')
-              }
-            >
-              <Text style={styles.flechaRegresar}>←</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={() => router.replace('/administracion/administracion')} />
 
             <View style={styles.encabezadoTexto}>
               <Text style={styles.titulo}>
@@ -570,15 +589,49 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
           </Text>
 
           <View style={styles.seccionLista}>
-            <View style={styles.tituloPanelFila}>
-              <View style={styles.flex}>
-                <Text style={styles.tituloPanel}>
-                  Propietarios registrados
-                </Text>
+            {/* Sin contadores: solo búsqueda y lista. */}
+            <View style={styles.filaBusqueda}>
+              <View style={[styles.contenedorBusqueda, styles.flex]}>
+                <Text style={styles.iconoBusqueda}>⌕</Text>
 
-                <Text style={styles.textoPanel}>
-                  Busca un propietario para consultar su información.
-                </Text>
+                <TextInput
+                  style={styles.busqueda}
+                  value={busqueda}
+                  onChangeText={(texto) => {
+                    setBusqueda(texto);
+                    setErrorBusqueda('');
+                  }}
+                  onSubmitEditing={ejecutarBusqueda}
+                  placeholder="Buscar por nombre, DNI, teléfono o correo..."
+                  placeholderTextColor="#91A09C"
+                  autoCapitalize="none"
+                  returnKeyType="search"
+                  accessibilityLabel="Dato para buscar un propietario"
+                />
+
+                {busqueda.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setBusqueda('');
+                      setBusquedaAplicada('');
+                      setErrorBusqueda('');
+                    }}
+                    accessibilityLabel="Limpiar búsqueda"
+                  >
+                    <Text style={styles.limpiarBusqueda}>×</Text>
+                  </TouchableOpacity>
+                )}
+
+                {/* Todo en un solo apartado: se busca al pulsar
+                    "Buscar" o Enter (no mientras se escribe). */}
+                <TouchableOpacity
+                  style={styles.botonBuscarInterno}
+                  onPress={ejecutarBusqueda}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Buscar propietario"
+                >
+                  <Text style={styles.textoBotonBuscarInterno}>Buscar</Text>
+                </TouchableOpacity>
               </View>
 
               <TouchableOpacity
@@ -598,53 +651,12 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
               </TouchableOpacity>
             </View>
 
-            <View style={styles.contenedorBusqueda}>
-              <Text style={styles.iconoBusqueda}>⌕</Text>
-
-              <TextInput
-                style={styles.busqueda}
-                value={busqueda}
-                onChangeText={(texto) => {
-                  setBusqueda(texto);
-                  setErrorBusqueda('');
-                }}
-                onSubmitEditing={ejecutarBusqueda}
-                placeholder="Buscar por nombre, DNI, teléfono o correo..."
-                placeholderTextColor="#91A09C"
-                autoCapitalize="none"
-                returnKeyType="search"
-                accessibilityLabel="Dato para buscar un propietario"
-              />
-
-              {busqueda.length > 0 && (
-                <TouchableOpacity
-                  onPress={() => {
-                    setBusqueda('');
-                    setBusquedaAplicada('');
-                    setErrorBusqueda('');
-                  }}
-                  accessibilityLabel="Limpiar búsqueda"
-                >
-                  <Text style={styles.limpiarBusqueda}>×</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-
             {errorBusqueda !== '' && (
               <Text style={styles.errorBusqueda}>
                 {errorBusqueda}
               </Text>
             )}
 
-            <TouchableOpacity
-              style={styles.botonBuscar}
-              onPress={ejecutarBusqueda}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.textoBotonBuscar}>
-                Buscar propietario
-              </Text>
-            </TouchableOpacity>
 
             <View style={styles.filtros}>
               {FILTROS.map((item) => {
@@ -803,37 +815,9 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
           contentContainerStyle={styles.contenido}
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.ruta}>
-            <TouchableOpacity
-              onPress={() =>
-                router.replace('/administracion/administracion')
-              }
-            >
-              <Text style={styles.textoRuta}>Inicio</Text>
-            </TouchableOpacity>
-
-            <Text style={styles.separadorRuta}> / </Text>
-
-            <TouchableOpacity onPress={volverAlListado}>
-              <Text style={styles.textoRuta}>
-                Gestión de Propietarios
-              </Text>
-            </TouchableOpacity>
-
-            <Text style={styles.separadorRuta}> / </Text>
-
-            <Text style={styles.rutaActual}>
-              Información del propietario
-            </Text>
-          </View>
 
           <View style={styles.encabezadoPagina}>
-            <TouchableOpacity
-              style={styles.botonRegresar}
-              onPress={volverAlListado}
-            >
-              <Text style={styles.flechaRegresar}>←</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={volverAlListado} />
 
             <View style={styles.encabezadoTexto}>
               <Text style={styles.titulo}>
@@ -1016,7 +1000,7 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
                   </Text>
 
                   <Text style={styles.avisoTexto}>
-                    Las mascotas vinculadas también serán procesadas por la función de Supabase configurada.
+                    Las mascotas vinculadas a este propietario también se desactivarán.
                   </Text>
                 </View>
 
@@ -1047,7 +1031,7 @@ console.log('ROL CARGADO EN GESTION PROPIETARIOS:', perfil.rol);
                 </Text>
 
                 <Text style={styles.avisoTexto}>
-                  Se solicitará a Supabase reactivar el propietario y las mascotas que correspondan según la función configurada.
+                  Se reactivará el propietario y las mascotas que correspondan.
                 </Text>
               </View>
             )}
@@ -1184,12 +1168,14 @@ const styles = StyleSheet.create({
   subtitulo: { color: C.secundario, fontSize: 13, lineHeight: 20, marginBottom: 24 },
 
   seccionLista: { width: '100%' },
-  tituloPanelFila: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 15 },
+  filaBusqueda: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4 },
   tituloPanel: { color: C.texto, fontSize: 16, fontWeight: '800' },
   textoPanel: { color: C.secundario, fontSize: 12, lineHeight: 18, marginTop: 4 },
   botonActualizar: { width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: C.blanco, borderWidth: 1, borderColor: C.borde },
   textoActualizar: { color: C.primario, fontSize: 22, fontWeight: '700' },
 
+  botonBuscarInterno: { backgroundColor: C.primario, borderRadius: 9, paddingHorizontal: 14, paddingVertical: 9, marginLeft: 6 },
+  textoBotonBuscarInterno: { color: C.blanco, fontWeight: '800', fontSize: 13 },
   contenedorBusqueda: { flexDirection: 'row', alignItems: 'center', backgroundColor: C.blanco, borderWidth: 1, borderColor: C.borde, borderRadius: 11, paddingHorizontal: 12, minHeight: 47 },
   iconoBusqueda: { color: C.secundario, fontSize: 23, marginRight: 9 },
   busqueda: { flex: 1, minWidth: 0, minHeight: 45, color: C.texto, fontSize: 13, paddingVertical: 8 },

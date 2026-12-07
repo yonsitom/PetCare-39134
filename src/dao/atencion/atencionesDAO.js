@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/atencion/atencionesDAO.js');
 
 import { supabase } from '../../services/supabase';
 
@@ -161,7 +163,7 @@ export async function consultarMascotasParaAtencion() {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando mascotas:',
       error.message
     );
@@ -180,8 +182,10 @@ export async function consultarMascotasParaAtencion() {
 /**
  * RF21: consultar las atenciones con sus mascotas y propietarios.
  */
-export async function consultarAtenciones() {
-  const { data, error } = await supabase
+// estado (opcional): 'Activa' o 'Finalizada'. El filtro se aplica
+// en la consulta a Supabase (no solo en pantalla).
+export async function consultarAtenciones({ estado } = {}) {
+  let consulta = supabase
     .from('atenciones')
     .select(`
       atencion_id,
@@ -203,11 +207,18 @@ export async function consultarAtenciones() {
           telefono
         )
       )
-    `)
-    .order('fecha_inicio', { ascending: false });
+    `);
+
+  if (estado === 'Activa' || estado === 'Finalizada') {
+    consulta = consulta.eq('estado', estado);
+  }
+
+  const { data, error } = await consulta.order('fecha_inicio', {
+    ascending: false,
+  });
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando las atenciones:',
       error.message
     );
@@ -273,7 +284,7 @@ export async function consultarAtencionActivaPorMascota(
     .limit(1);
 
   if (error) {
-    console.error(
+    log.error(
       'Error verificando atención activa:',
       error.message
     );
@@ -307,12 +318,12 @@ export async function crearAtencionInicial(numeroHistoria) {
 
   const { data: mascota, error: errorMascota } = await supabase
     .from('mascotas')
-    .select('numero_historia, estado')
+    .select('numero_historia, estado, propietarios ( estado )')
     .eq('numero_historia', historia)
     .maybeSingle();
 
   if (errorMascota) {
-    console.error(
+    log.error(
       'Error verificando mascota:',
       errorMascota.message
     );
@@ -339,6 +350,17 @@ export async function crearAtencionInicial(numeroHistoria) {
     );
   }
 
+  // Propietario desactivado en Administración: no hay registros nuevos.
+  const propietarioMascota = Array.isArray(mascota.propietarios)
+    ? mascota.propietarios[0]
+    : mascota.propietarios;
+
+  if (normalizar(propietarioMascota?.estado) === 'inactivo') {
+    throw new Error(
+      'No se puede registrar una atención: el propietario de la mascota está desactivado.'
+    );
+  }
+
   const { data, error } = await supabase.rpc(
     'crear_atencion_inicial',
     {
@@ -347,7 +369,7 @@ export async function crearAtencionInicial(numeroHistoria) {
   );
 
   if (error) {
-    console.error(
+    log.error(
       'Error creando atención inicial:',
       error.message
     );
@@ -371,7 +393,7 @@ export async function crearAtencionInicial(numeroHistoria) {
             mascota.numero_historia
           );
       } catch (errorConsulta) {
-        console.error(
+        log.error(
           'No se pudo recuperar la atención activa:',
           errorConsulta.message
         );
@@ -510,7 +532,7 @@ export async function guardarDatosConsulta(
       .maybeSingle();
 
   if (errorActividad) {
-    console.error(
+    log.error(
       'Error verificando actividad de consulta:',
       errorActividad.message
     );
@@ -560,7 +582,7 @@ export async function guardarDatosConsulta(
     .single();
 
   if (error) {
-    console.error(
+    log.error(
       'Error guardando datos clínicos:',
       error.message
     );
@@ -584,7 +606,7 @@ export async function guardarDatosConsulta(
       .eq('estado', 'Activa');
 
     if (errorObservaciones) {
-      console.error(
+      log.error(
         'Error guardando observaciones:',
         errorObservaciones.message
       );
@@ -640,7 +662,12 @@ export async function registrarAtencion(datos = {}) {
       sintomas,
       peso,
       temperatura,
-      observaciones: datos.observaciones,
+      // El prediagnóstico del formulario se guarda como
+      // observaciones de la atención (antes se perdía).
+      observaciones:
+        datos.observaciones !== undefined
+          ? datos.observaciones
+          : datos.diagnostico ?? undefined,
     }
   );
 
@@ -653,14 +680,15 @@ export async function registrarAtencion(datos = {}) {
 /**
  * RF24: consultar el detalle de una atención.
  */
+/**
+ * RF24: consultar el detalle de una atención.
+ */
 export async function consultarAtencionPorId(atencionId) {
-  if (
-    atencionId === undefined ||
-    atencionId === null ||
-    String(atencionId).trim() === ''
-  ) {
+  const id = String(atencionId ?? '').trim();
+
+  if (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) {
     throw new Error(
-      'Debe indicar la atención que desea consultar.'
+      'Debe indicar un identificador numérico válido para consultar la atención.'
     );
   }
 
@@ -681,13 +709,18 @@ export async function consultarAtencionPorId(atencionId) {
         )
       )
     `)
-    .eq('atencion_id', atencionId)
+    .eq('atencion_id', Number(id))
     .maybeSingle();
 
   if (error) {
-    console.error(
-      'Error consultando detalle:',
-      error.message
+    log.error(
+      'Error consultando detalle de atención:',
+      {
+        atencionId: id,
+        message: error.message,
+        details: error.details,
+        code: error.code,
+      }
     );
 
     throw new Error(
@@ -703,13 +736,13 @@ export async function consultarAtencionPorId(atencionId) {
 
   return data;
 }
-
 /**
  * RF24: consultar los datos clínicos y la receta de una Consulta.
  *
  * La tabla recetas ya no contiene proxima_cita.
  * Se consultan únicamente columnas existentes.
  */
+
 export async function consultarDatosConsulta(actividadId) {
   if (
     actividadId === undefined ||
@@ -719,6 +752,29 @@ export async function consultarDatosConsulta(actividadId) {
     throw new Error('Debe indicar la actividad de Consulta.');
   }
 
+  // 1. Obtener la atención a la que pertenece la actividad.
+  const { data: actividad, error: errorActividad } = await supabase
+    .from('actividades')
+    .select('actividad_id, atencion_id')
+    .eq('actividad_id', actividadId)
+    .maybeSingle();
+
+  if (errorActividad) {
+    log.error('Error consultando actividad:', errorActividad);
+    throw new Error(
+      `No se pudo consultar la actividad: ${errorActividad.message}`
+    );
+  }
+
+  if (!actividad) {
+    throw new Error('No se encontró la actividad indicada.');
+  }
+
+  if (!actividad.atencion_id) {
+    throw new Error('La actividad no tiene una atención asociada.');
+  }
+
+  // 2. Consultar los datos clínicos de la actividad.
   const { data: consulta, error: errorConsulta } = await supabase
     .from('actividad_consulta')
     .select('*')
@@ -726,50 +782,52 @@ export async function consultarDatosConsulta(actividadId) {
     .maybeSingle();
 
   if (errorConsulta) {
-    console.error(
-      'Error consultando datos clínicos:',
-      errorConsulta
+    log.error('Error consultando datos clínicos:', errorConsulta);
+    throw new Error(
+      `No se pudieron consultar los datos clínicos: ${errorConsulta.message}`
     );
-
-    throw new Error('No se pudieron consultar los datos clínicos.');
   }
 
   if (!consulta) {
     return null;
   }
 
-  /*
-   * La receta es una entidad independiente asociada a la
-   * actividad Consulta mediante actividad_id.
-   *
-   * No consultar proxima_cita porque esa columna fue eliminada.
-   */
-  const { data: receta, error: errorReceta } = await supabase
+  // 3. Consultar todas las recetas de la atención.
+  // La relación correcta es recetas.atencion_id.
+  const { data: recetas, error: errorReceta } = await supabase
     .from('recetas')
     .select(`
       receta_id,
-      actividad_id,
+      atencion_id,
       diagnostico,
       recomendaciones,
       fecha_registro
     `)
-    .eq('actividad_id', actividadId)
-    .maybeSingle();
+    .eq('atencion_id', actividad.atencion_id)
+    .order('fecha_registro', { ascending: false });
 
   if (errorReceta) {
-    console.error(
-      'Error consultando receta:',
-      errorReceta
-    );
+    log.error('Error consultando recetas:', {
+      message: errorReceta.message,
+      details: errorReceta.details,
+      hint: errorReceta.hint,
+      code: errorReceta.code,
+    });
 
-    throw new Error('No se pudo consultar la receta médica.');
+    throw new Error(
+      `No se pudieron consultar las recetas: ${errorReceta.message}`
+    );
   }
 
+  // 4. Mantener receta como objeto para compatibilidad
+  // y también devolver todas las recetas de la atención.
   return {
     ...consulta,
-    receta: receta ?? null,
+    receta: recetas?.[0] ?? null,
+    recetas: recetas ?? [],
   };
 }
+
 
 /**
  * RF25: consultar el estado actual de una atención.
@@ -792,7 +850,7 @@ export async function consultarEstadoAtencion(atencionId) {
     .maybeSingle();
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando estado:',
       error.message
     );
@@ -847,7 +905,7 @@ export async function consultarAtencionesPorMascota(
     .order('fecha_inicio', { ascending: false });
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando atenciones de la mascota:',
       error.message
     );
@@ -898,7 +956,7 @@ export async function buscarMascotasParaHistorial(termino) {
     .limit(20);
 
   if (error) {
-    console.error(
+    log.error(
       'RF20: Error buscando mascotas para el historial:',
       error.message
     );
@@ -913,6 +971,10 @@ export async function buscarMascotasParaHistorial(termino) {
 
 /**
  * RF20: consultar el historial de atenciones de una mascota.
+ */
+/**
+ * RF20: consultar el historial de atenciones de una mascota.
+ * Incluye los datos de la mascota para el detalle de seguimiento.
  */
 export async function consultarHistorialAtencionesPorMascota(
   numeroHistoria
@@ -933,13 +995,19 @@ export async function consultarHistorialAtencionesPorMascota(
       fecha_inicio,
       fecha_fin,
       estado,
-      observaciones
+      observaciones,
+      mascotas (
+        numero_historia,
+        nombre,
+        especie,
+        raza
+      )
     `)
     .eq('numero_historia', historia)
     .order('fecha_inicio', { ascending: false });
 
   if (error) {
-    console.error(
+    log.error(
       'RF20: Error consultando el historial:',
       error.message
     );
@@ -949,9 +1017,16 @@ export async function consultarHistorialAtencionesPorMascota(
     );
   }
 
-  return data ?? [];
-}
+  return (data ?? []).map((atencion) => {
+    const mascota = primerRelacion(atencion.mascotas);
 
+    return {
+      ...atencion,
+      mascota,
+      nombre_mascota: mascota?.nombre ?? '',
+    };
+  });
+}
 /**
  * RF38-RF43: consultar las actividades para Seguimiento.
  */
@@ -963,7 +1038,6 @@ export async function consultarActividadesSeguimiento() {
       atencion_id,
       tipo,
       estado,
-      fecha_prevista,
       fecha_registro,
       fecha_fin,
       observaciones,
@@ -994,7 +1068,7 @@ export async function consultarActividadesSeguimiento() {
     .order('fecha_registro', { ascending: false });
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando actividades de seguimiento:',
       error.message
     );
@@ -1016,7 +1090,6 @@ export async function consultarActividadesSeguimiento() {
       propietario,
       estadoAtencion: atencion.estado,
       fechaMostrar:
-        item.fecha_prevista ||
         item.fecha_registro ||
         atencion.fecha_inicio,
     };
@@ -1052,7 +1125,7 @@ export async function consultarHistorialSeguimiento() {
     .order('fecha_inicio', { ascending: false });
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando historial de seguimiento:',
       error.message
     );
@@ -1113,7 +1186,7 @@ export async function actualizarDatosConsulta(
     .maybeSingle();
 
   if (errorActividad) {
-    console.error(
+    log.error(
       'Error verificando actividad de Consulta:',
       errorActividad
     );
@@ -1138,7 +1211,7 @@ export async function actualizarDatosConsulta(
     .maybeSingle();
 
   if (errorConsulta) {
-    console.error(
+    log.error(
       'Error recuperando datos clínicos:',
       errorConsulta
     );
@@ -1186,7 +1259,7 @@ export async function actualizarDatosConsulta(
     .single();
 
   if (errorActualizarConsulta) {
-    console.error(
+    log.error(
       'Error actualizando datos clínicos:',
       errorActualizarConsulta
     );
@@ -1204,7 +1277,7 @@ export async function actualizarDatosConsulta(
       .eq('estado', 'Activa');
 
     if (error) {
-      console.error(
+      log.error(
         'Error actualizando observaciones:',
         error
       );
@@ -1240,7 +1313,7 @@ export async function actualizarDatosConsulta(
       .maybeSingle();
 
     if (errorReceta) {
-      console.error(
+      log.error(
         'Error recuperando receta:',
         errorReceta
       );
@@ -1269,7 +1342,7 @@ export async function actualizarDatosConsulta(
       });
 
     if (errorActualizarReceta) {
-      console.error(
+      log.error(
         'Error actualizando receta:',
         errorActualizarReceta
       );
@@ -1306,7 +1379,7 @@ export async function listarMascotasParaSeguimiento() {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'RF20: error listando mascotas para seguimiento:',
       error.message
     );
@@ -1321,4 +1394,52 @@ export async function listarMascotasParaSeguimiento() {
 
     return estado === 'activo' || estado === 'activa';
   });
+}
+
+
+/**
+ * Datos de la consulta inicial de una atención, para mostrarlos
+ * como una sección del detalle (no como una actividad más).
+ * Devuelve null si la atención no tiene consulta registrada.
+ */
+export async function consultarDatosConsultaDeAtencion(atencionId) {
+  const id = Number(atencionId);
+
+  if (!Number.isInteger(id) || id <= 0) return null;
+
+  const { data: actividades, error } = await supabase
+    .from('actividades')
+    .select('*')
+    .eq('atencion_id', id)
+    .eq('eliminado', false);
+
+  if (error) {
+    log.error('Error consultando la consulta de la atención:', error.message);
+    return null;
+  }
+
+  const actividadConsulta = (actividades ?? []).find(
+    (actividad) => normalizar(actividad.tipo) === 'consulta'
+  );
+
+  if (!actividadConsulta) return null;
+
+  const [{ data: consulta }, { data: atencion }] = await Promise.all([
+    supabase
+      .from('actividad_consulta')
+      .select('*')
+      .eq('actividad_id', actividadConsulta.actividad_id)
+      .maybeSingle(),
+    supabase
+      .from('atenciones')
+      .select('observaciones')
+      .eq('atencion_id', id)
+      .maybeSingle(),
+  ]);
+
+  return {
+    actividad: actividadConsulta,
+    ...(consulta ?? {}),
+    observaciones: atencion?.observaciones ?? null,
+  };
 }

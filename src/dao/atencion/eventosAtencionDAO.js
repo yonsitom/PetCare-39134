@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/atencion/eventosAtencionDAO.js');
 
 /**
  * ============================================================
@@ -58,7 +60,7 @@ export async function consultarEventosPorAtencion(atencionId) {
     .order('evento_id', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'RF41: error consultando eventos:',
       error.message
     );

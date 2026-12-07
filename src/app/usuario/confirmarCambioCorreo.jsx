@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/usuario/confirmarCambioCorreo.jsx');
 
 /**
  * ============================================================
@@ -109,7 +111,7 @@ function limpiarUrl() {
       window.location.pathname
     );
   } catch (error) {
-    console.warn('RF05 - No se pudo limpiar la URL de confirmación.');
+    log.warn('RF05 - No se pudo limpiar la URL de confirmación.');
   }
 }
 
@@ -237,7 +239,7 @@ export default function ConfirmarCambioCorreoScreen() {
         );
         setEstado(ESTADOS.exito);
       } catch (error) {
-        console.error(
+        log.error(
           'RF05 - Error al confirmar el cambio de correo:',
           {
             message: error?.message,

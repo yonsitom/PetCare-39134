@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/actividades/actividades.jsx');
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -23,6 +25,7 @@ import {
 import { supabase } from '../../services/supabase';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   fondo: '#F4F8F7',
@@ -99,7 +102,7 @@ function obtenerEstiloEstado(estado) {
 }
 
 function obtenerFechaOrden(actividad) {
-  const fecha = actividad.fecha_prevista || actividad.fecha_registro;
+  const fecha = actividad.fecha_registro;
 
   if (!fecha) return Number.MAX_SAFE_INTEGER;
 
@@ -185,7 +188,7 @@ export default function ActividadesScreen() {
       setNombreUsuario(perfil?.nombre_completo || '');
       setRolUsuario(perfil?.rol || '');
     } catch (error) {
-      console.error('Error al cargar perfil del usuario:', error);
+      log.error('Error al cargar perfil del usuario:', error);
     }
   }, []);
 
@@ -234,7 +237,6 @@ export default function ActividadesScreen() {
           tipo,
           tipo_id,
           estado,
-          fecha_prevista,
           fecha_inicio,
           fecha_fin,
           fecha_completada,
@@ -408,7 +410,7 @@ export default function ActividadesScreen() {
 
       setActividades(ordenarActividades(preparadas));
     } catch (error) {
-      console.error('Error al cargar actividades:', error);
+      log.error('Error al cargar actividades:', error);
 
       setErrorCarga(true);
 
@@ -511,10 +513,6 @@ export default function ActividadesScreen() {
           ''
         ),
 
-        fecha_prevista: String(
-          actividad.fecha_prevista || ''
-        ),
-
         fecha_completada: String(
           actividad.fecha_completada ||
           actividad.fecha_fin ||
@@ -553,7 +551,7 @@ export default function ActividadesScreen() {
       setMenuAbierto(false);
       router.replace('/');
     } catch (error) {
-      console.error('Error al cerrar sesión:', error);
+      log.error('Error al cerrar sesión:', error);
 
       Alert.alert(
         'Error',
@@ -578,7 +576,11 @@ export default function ActividadesScreen() {
   return (
     <SafeAreaView style={estilos.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Actividades' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={abrirNotificaciones}
       />
@@ -596,14 +598,7 @@ export default function ActividadesScreen() {
         }
       >
         <View style={estilos.encabezadoSeccion}>
-          <Pressable
-            onPress={regresar}
-            accessibilityRole="button"
-            accessibilityLabel="Regresar"
-            style={estilos.botonRegresar}
-          >
-            <Text style={estilos.flechaRegresar}>‹</Text>
-          </Pressable>
+          <BotonVolver onPress={regresar} />
 
           <View style={estilos.textosSeccion}>
             <Text style={estilos.tituloSeccion}>
@@ -817,17 +812,15 @@ export default function ActividadesScreen() {
                   </Text>
                 </View>
 
-                {normalizarTexto(actividad.tipo) !== 'consulta' && (
-                  <View style={estilos.filaDetalle}>
-                    <Text style={estilos.etiquetaDetalle}>
-                      Fecha prevista
-                    </Text>
+                <View style={estilos.filaDetalle}>
+                  <Text style={estilos.etiquetaDetalle}>
+                    Registrada
+                  </Text>
 
-                    <Text style={estilos.valorDetalle}>
-                      {formatearFecha(actividad.fecha_prevista)}
-                    </Text>
-                  </View>
-                )}
+                  <Text style={estilos.valorDetalle}>
+                    {formatearFecha(actividad.fecha_registro)}
+                  </Text>
+                </View>
 
                 <View style={estilos.separadorInferior} />
 

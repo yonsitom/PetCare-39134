@@ -65,8 +65,6 @@ const crearDatosEcografia = () => ({
 
   tipo_id: 4,
 
-  fecha_prevista: '2026-10-30',
-
   observaciones: 'Ecografía abdominal',
 
   detalle: {
@@ -97,7 +95,6 @@ const actividadRegistrada = {
   atencion_id: 15,
   tipo_id: 4,
   estado: 'Pendiente',
-  fecha_prevista: '2026-10-30',
   observaciones: 'Ecografía abdominal',
 
   detalle: {
@@ -180,8 +177,6 @@ describe(
             tipo_codigo: 'ECOGRAFIA',
             tipo: 'Ecografía',
             estado: 'Pendiente',
-            fecha_prevista: '2026-10-30',
-
             detalle: expect.objectContaining({
               zona: 'Abdomen',
 

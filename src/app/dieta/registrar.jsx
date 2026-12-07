@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/dieta/registrar.jsx');
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -79,7 +81,7 @@ export default function RegistrarDietaScreen() {
 
         if (activo) setRecetas(lista);
       } catch (error) {
-        console.error('Error cargando recetas para dieta:', error);
+        log.error('Error cargando recetas para dieta:', error);
         Alert.alert('Error', error.message || 'No se pudieron cargar las recetas.');
       } finally {
         if (activo) setCargando(false);
@@ -134,7 +136,7 @@ export default function RegistrarDietaScreen() {
         { cancelable: false }
       );
     } catch (error) {
-      console.error('Error registrando dieta:', error);
+      log.error('Error registrando dieta:', error);
       Alert.alert('No se pudo registrar', error.message || 'Ocurrió un error.');
     } finally {
       setGuardando(false);
@@ -171,15 +173,17 @@ export default function RegistrarDietaScreen() {
   return (
     <SafeAreaView style={s.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Detalle de atención', ruta: '/atenciones/detalleAtencion', params: { atencion_id: atencionId } },
+          { etiqueta: 'Registrar dieta' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() => Alert.alert('Notificaciones', 'No tienes notificaciones nuevas.')}
       />
 
       <ScrollView contentContainerStyle={s.contenido} keyboardShouldPersistTaps="handled">
-        <Text style={s.migas} onPress={() => router.back()}>
-          Atención / Registrar dieta
-        </Text>
 
         <Text style={s.titulo}>Plan alimenticio</Text>
         <Text style={s.subtitulo}>Registra las indicaciones nutricionales de la mascota.</Text>
@@ -229,7 +233,7 @@ export default function RegistrarDietaScreen() {
                 : <Text style={s.guardarTexto}>Registrar dieta</Text>}
             </Pressable>
 
-            <Pressable style={s.cancelar} onPress={() => router.back()} disabled={guardando}>
+            <Pressable style={s.cancelar} onPress={() => router.replace({ pathname: '/atenciones/detalleAtencion', params: { atencion_id: atencionId } })} disabled={guardando}>
               <Text style={s.cancelarTexto}>Cancelar</Text>
             </Pressable>
           </View>

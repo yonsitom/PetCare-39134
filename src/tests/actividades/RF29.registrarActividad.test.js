@@ -1,6 +1,6 @@
 
 import { registrarActividadServicio } from '../../services/atencion/actividadesServicio';
-import { registrarActividad } from '../../dao/actividades/actividadesDAO';
+import { actualizarEstadoActividad, registrarActividad } from '../../dao/actividades/actividadesDAO';
 
 jest.mock('../../dao/actividades/actividadesDAO', () => ({
   consultarActividadesPorEstado: jest.fn(),
@@ -13,7 +13,7 @@ describe('RF29 - Registrar actividad', () => {
     atencion_id: 123,
     tipo_id: 1,
     observaciones: 'Control general de Firulais',
-    fecha_prevista: '2026-11-05',
+    modo_programacion: 'FUTURA',
   };
 
   beforeEach(() => {
@@ -42,7 +42,6 @@ describe('RF29 - Registrar actividad', () => {
     const datosIncompletos = {
       ...datosValidos,
       tipo_id: null,
-      fecha_prevista: '',
     };
 
     await expect(
@@ -52,15 +51,17 @@ describe('RF29 - Registrar actividad', () => {
     expect(registrarActividad).not.toHaveBeenCalled();
   });
 
-  test('CP03: rechaza una fecha inválida como 45/13/2026', async () => {
-    const datosConFechaInvalida = {
+  // La actividad ya no lleva fecha (se coordina en Citas): solo se
+  // valida la opción "Hoy" / "Para otra fecha".
+  test('CP03: rechaza una opción de programación inválida', async () => {
+    const datosConModoInvalido = {
       ...datosValidos,
-      fecha_prevista: '45/13/2026',
+      modo_programacion: 'AYER',
     };
 
     await expect(
-      registrarActividadServicio(datosConFechaInvalida)
-    ).rejects.toThrow();
+      registrarActividadServicio(datosConModoInvalido)
+    ).rejects.toThrow('El modo de programación no es válido.');
 
     expect(registrarActividad).not.toHaveBeenCalled();
   });
@@ -75,5 +76,21 @@ describe('RF29 - Registrar actividad', () => {
     ).rejects.toThrow();
 
     expect(registrarActividad).toHaveBeenCalledTimes(1);
+  });
+
+  test('CP05: "Hoy" queda Pendiente y pide la evolución (no se marca realizada sola)', async () => {
+    registrarActividad.mockResolvedValue({ actividad_id: 51, estado: 'Pendiente' });
+
+    const resultado = await registrarActividadServicio({
+      ...datosValidos,
+      modo_programacion: 'HOY',
+    });
+
+    expect(actualizarEstadoActividad).not.toHaveBeenCalled();
+    expect(resultado).toMatchObject({
+      estado: 'Pendiente',
+      requiere_evolucion: true,
+      actividad_id_registrada: 51,
+    });
   });
 });

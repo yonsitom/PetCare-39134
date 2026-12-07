@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/administracion/historialCambiosService.js');
 
 /**
  * PETCARE - RF50
@@ -182,7 +184,7 @@ export const consultarHistorialCambios = async (filtros = {}) => {
     };
   } catch (error) {
     // CP04: controlar errores técnicos.
-    console.error("Error en RF50 al consultar el historial:", error);
+    log.error("Error en RF50 al consultar el historial:", error);
 
     return {
       correcto: false,
@@ -240,7 +242,7 @@ export const consultarDetalleHistorial = async (historialCambioId) => {
       datos: registro,
     };
   } catch (error) {
-    console.error("Error en RF50 al consultar el detalle:", error);
+    log.error("Error en RF50 al consultar el detalle:", error);
 
     return {
       correcto: false,

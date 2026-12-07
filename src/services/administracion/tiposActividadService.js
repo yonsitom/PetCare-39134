@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/administracion/tiposActividadService.js');
 
 /**
  * ============================================================
@@ -155,7 +157,7 @@ export async function consultarTiposActividadServicio({
       soloActivos,
     });
   } catch (error) {
-    console.error('RF56: error consultando el catálogo:', error);
+    log.error('RF56: error consultando el catálogo:', error);
     throw new Error(MENSAJE_ERROR);
   }
 }
@@ -180,7 +182,7 @@ export async function obtenerTipoActividadServicio(tipoId) {
   try {
     return await obtenerTipoActividadPorIdDAO(id);
   } catch (error) {
-    console.error('RF56: error consultando tipo:', error);
+    log.error('RF56: error consultando tipo:', error);
     throw new Error(MENSAJE_ERROR);
   }
 }
@@ -232,7 +234,7 @@ export async function crearTipoActividadServicio(
       throw error;
     }
 
-    console.error('RF56: error registrando tipo:', error);
+    log.error('RF56: error registrando tipo:', error);
     throw new Error(MENSAJE_ERROR);
   }
 }
@@ -282,7 +284,7 @@ export async function editarTipoActividadServicio(
       throw error;
     }
 
-    console.error('RF56: error editando tipo:', error);
+    log.error('RF56: error editando tipo:', error);
     throw new Error(MENSAJE_ERROR);
   }
 }
@@ -325,7 +327,7 @@ export async function cambiarDisponibilidadTipoActividadServicio(
       data: resultado,
     };
   } catch (error) {
-    console.error(
+    log.error(
       'RF56: error cambiando disponibilidad:',
       error
     );

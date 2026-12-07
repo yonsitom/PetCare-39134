@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/historialCambios/detalle.jsx');
 /**
  * ============================================================
  * PETCARE - DETALLE DEL HISTORIAL DE CAMBIOS
@@ -32,6 +34,7 @@ import EncabezadoPetCare from "../../components/layout/EncabezadoPetCare";
 import {
     cargarDetalleHistorial,
 } from "../../controllers/historial/historialCambiosControlador";
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // ============================================================
 // FUNCIONES AUXILIARES
@@ -43,6 +46,7 @@ const ENTIDADES = [
     { valor: "atenciones", etiqueta: "Atenciones" },
     { valor: "actividades", etiqueta: "Actividades" },
     { valor: "perfiles", etiqueta: "Usuarios" },
+    { valor: "contactos_referencia", etiqueta: "Contactos de referencia" },
 ];
 
 function formatearFechaHora(fecha) {
@@ -63,25 +67,44 @@ function formatearFechaHora(fecha) {
     });
 }
 
+// Campos que ya no se usan en la app y no deben mostrarse en el
+// historial: la actividad no tiene "Fecha prevista" (su fecha es la
+// de su cita). Los registros antiguos todavía los traen.
+const CAMPOS_OCULTOS = ["fecha_prevista"];
+
+function quitarCamposOcultos(valor) {
+    if (Array.isArray(valor)) {
+        return valor.map(quitarCamposOcultos);
+    }
+
+    if (valor && typeof valor === "object") {
+        return Object.fromEntries(
+            Object.entries(valor)
+                .filter(([clave]) => !CAMPOS_OCULTOS.includes(clave))
+                .map(([clave, dato]) => [clave, quitarCamposOcultos(dato)])
+        );
+    }
+
+    return valor;
+}
+
 function formatearJSON(valor) {
     if (valor === null || valor === undefined) {
         return "Sin información";
     }
 
+    let datos = valor;
+
     if (typeof valor === "string") {
         try {
-            return JSON.stringify(
-                JSON.parse(valor),
-                null,
-                2
-            );
+            datos = JSON.parse(valor);
         } catch {
             return valor;
         }
     }
 
     try {
-        return JSON.stringify(valor, null, 2);
+        return JSON.stringify(quitarCamposOcultos(datos), null, 2);
     } catch {
         return String(valor);
     }
@@ -188,7 +211,7 @@ export default function DetalleHistorialCambios() {
                     setDetalle(respuesta.datos);
                 }
             } catch (e) {
-                console.error(
+                log.error(
                     "Error al consultar detalle:",
                     e
                 );
@@ -245,9 +268,13 @@ export default function DetalleHistorialCambios() {
             />
 
             <EncabezadoPetCare
-                titulo="Historial de cambios"
+              migas={[
+                { etiqueta: 'Inicio', ruta: '/inicio' },
+                { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+                { etiqueta: 'Historial de cambios', ruta: '/historialCambios' },
+                { etiqueta: 'Detalle' },
+              ]}
                 mostrarNotificaciones={false}
-                onAbrirMenu={() => router.push("/inicio")}
             />
 
             <ScrollView
@@ -257,55 +284,9 @@ export default function DetalleHistorialCambios() {
                 {/* RUTA Y TÍTULO */}
 
                 <View style={styles.encabezadoPagina}>
-                    <Text style={styles.ruta}>
-                        <Text
-                            style={styles.rutaEnlace}
-                            onPress={() => router.push("/inicio")}
-                        >
-                            Inicio
-                        </Text>
-
-                        <Text style={styles.separadorRuta}>
-                            {" / "}
-                        </Text>
-
-                        <Text
-                            style={styles.rutaEnlace}
-                            onPress={() => router.replace("/administracion/administracion")}
-                        >
-                            Administración
-                        </Text>
-
-                        <Text style={styles.separadorRuta}>
-                            {" / "}
-                        </Text>
-
-                        <Text
-                            style={styles.rutaEnlace}
-                            onPress={volverHistorial}
-                        >
-                            Historial de cambios
-                        </Text>
-
-                        <Text style={styles.separadorRuta}>
-                            {" / "}
-                        </Text>
-
-                        <Text style={styles.rutaActual}>
-                            Detalle
-                        </Text>
-                    </Text>
 
                     <View style={styles.filaTitulo}>
-                        <TouchableOpacity
-                            style={styles.botonVolver}
-                            onPress={volverHistorial}
-                            accessibilityLabel="Volver al historial de cambios"
-                        >
-                            <Text style={styles.simboloVolver}>
-                                {"<"}
-                            </Text>
-                        </TouchableOpacity>
+                        <BotonVolver onPress={volverHistorial} />
 
                         <Text style={styles.titulo}>
                             Detalle del cambio
@@ -472,7 +453,7 @@ export default function DetalleHistorialCambios() {
                                     </Text>
 
                                     <Text style={styles.valorCampo}>
-                                        {detalle.usuario_id || "No identificado"}
+                                        {detalle.usuario_nombre || detalle.usuario_id || "No identificado"}
                                     </Text>
                                 </View>
 

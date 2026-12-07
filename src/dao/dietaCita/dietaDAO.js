@@ -1,15 +1,20 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/dietaCita/dietaDAO.js');
 
 /**
  * ============================================================
  * PETCARE - DAO DE DIETAS
- * RF54: Registrar y consultar la dieta de una receta.
  *
- * Responsabilidad:
- * Acceder a Supabase para consultar tipos de dieta, recuperar
- * dietas y registrar todos sus campos dinámicos.
+ * RF54: Registrar y consultar dietas de recetas.
  *
  * Arquitectura:
  * Vista -> Controlador -> Servicio -> DAO -> Supabase.
+ *
+ * Relación:
+ * dietas.receta_id -> recetas.receta_id
+ * recetas.atencion_id -> atenciones.atencion_id
+ *
+ * Los campos específicos se conservan en detalle_dieta (JSONB).
  * ============================================================
  */
 
@@ -17,12 +22,10 @@ import { supabase } from '../../services/supabase';
 
 const TABLA_DIETAS = 'dietas';
 const TABLA_RECETAS = 'recetas';
-const TABLA_ACTIVIDADES = 'actividades';
-const TABLA_CONSULTA = 'actividad_consulta';
 const TABLA_TIPOS_DIETA = 'tipos_dieta';
 
 function lanzarError(mensaje, error) {
-  console.error(mensaje, {
+  log.error(mensaje, {
     message: error?.message,
     details: error?.details,
     hint: error?.hint,
@@ -41,12 +44,7 @@ function lanzarError(mensaje, error) {
 }
 
 /**
- * RF54 - Consulta una dieta por receta.
- *
- * detalle_dieta es JSONB y contiene los campos dinámicos
- * correspondientes al tipo de dieta.
- *
- * Las columnas antiguas se conservan para compatibilidad.
+ * RF54: Consultar dieta por receta.
  */
 export async function consultarDietaPorRecetaDAO(recetaId) {
   const { data, error } = await supabase
@@ -78,32 +76,28 @@ export async function consultarDietaPorRecetaDAO(recetaId) {
       ? data.detalle_dieta
       : {};
 
-  // Compatibilidad con registros que guardaron datos
-  // en columnas antiguas y no dentro del JSONB.
-  const detalleCompleto = {
-    ...detalleGuardado,
-    opciones_proteina:
-      detalleGuardado.opciones_proteina ??
-      data.opciones_proteina ??
-      '',
-    opciones_vegetales:
-      detalleGuardado.opciones_vegetales ??
-      data.opciones_vegetales ??
-      '',
-    restriccion_nutricional:
-      detalleGuardado.restriccion_nutricional ??
-      data.restriccion_nutricional ??
-      '',
-  };
-
   return {
     ...data,
-    detalle_dieta: detalleCompleto,
+    detalle_dieta: {
+      ...detalleGuardado,
+      opciones_proteina:
+        detalleGuardado.opciones_proteina ??
+        data.opciones_proteina ??
+        '',
+      opciones_vegetales:
+        detalleGuardado.opciones_vegetales ??
+        data.opciones_vegetales ??
+        '',
+      restriccion_nutricional:
+        detalleGuardado.restriccion_nutricional ??
+        data.restriccion_nutricional ??
+        '',
+    },
   };
 }
 
 /**
- * RF54 - Consulta los tipos de dieta activos.
+ * RF54: Consultar tipos de dieta activos.
  */
 export async function consultarTiposDietaDAO() {
   const { data, error } = await supabase
@@ -125,100 +119,42 @@ export async function consultarTiposDietaDAO() {
 }
 
 /**
- * RF54 - Obtiene las recetas pertenecientes a una atención.
+ * RF54: Consultar recetas disponibles para dieta.
  *
- * Se realizan consultas por etapas para no depender de una
- * relación anidada que no está confirmada en el esquema.
- *
- * 1. Actividades de la atención.
- * 2. Registros de actividad_consulta.
- * 3. Recetas asociadas a esas consultas.
+ * Solo muestra recetas vigentes de la atención.
+ * No consulta actividades ni actividad_consulta.
  */
 export async function consultarRecetasDisponiblesParaDietaDAO(
   atencionId
 ) {
-  const { data: actividades, error: errorActividades } =
-    await supabase
-      .from(TABLA_ACTIVIDADES)
-      .select('actividad_id')
-      .eq('atencion_id', atencionId)
-      .eq('eliminado', false);
+  const { data, error } = await supabase
+    .from(TABLA_RECETAS)
+    .select(`
+      receta_id,
+      atencion_id,
+      diagnostico,
+      recomendaciones,
+      fecha_registro
+    `)
+    .eq('atencion_id', atencionId)
+    .eq('eliminado', false)
+    .order('fecha_registro', { ascending: false });
 
-  if (errorActividades) {
+  if (error) {
     lanzarError(
-      'Error consultando actividades de la atención:',
-      errorActividades
+      'Error consultando recetas disponibles para dieta:',
+      error
     );
   }
 
-  const actividadIds = (actividades ?? [])
-    .map((item) => item.actividad_id)
-    .filter(Boolean);
-
-  if (actividadIds.length === 0) {
-    return [];
-  }
-
-  const { data: consultas, error: errorConsultas } =
-    await supabase
-      .from(TABLA_CONSULTA)
-      .select('actividad_id, sintomas, diagnostico, motivo_consulta, peso, temperatura')
-      .in('actividad_id', actividadIds);
-
-  if (errorConsultas) {
-    lanzarError(
-      'Error consultando datos clínicos:',
-      errorConsultas
-    );
-  }
-
-  const consultaIds = (consultas ?? [])
-    .map((item) => item.actividad_id)
-    .filter(Boolean);
-
-  if (consultaIds.length === 0) {
-    return [];
-  }
-
-  const { data: recetas, error: errorRecetas } =
-    await supabase
-      .from(TABLA_RECETAS)
-      .select(`
-        receta_id,
-        actividad_id,
-        diagnostico,
-        recomendaciones,
-        fecha_registro
-      `)
-      .in('actividad_id', consultaIds)
-      .order('fecha_registro', { ascending: false });
-
-  if (errorRecetas) {
-    lanzarError('Error consultando recetas:', errorRecetas);
-  }
-
-  const consultasPorId = new Map(
-    (consultas ?? []).map((consulta) => [
-      String(consulta.actividad_id),
-      consulta,
-    ])
-  );
-
-  return (recetas ?? []).map((receta) => ({
-    ...receta,
-    actividad_consulta:
-      consultasPorId.get(String(receta.actividad_id)) ?? null,
-  }));
+  return data ?? [];
 }
 
 /**
- * RF54 - Registra una dieta asociada a una receta.
+ * RF54: Registrar dieta asociada a una receta.
  *
- * Se conserva la estructura antigua de columnas y se guarda
- * el objeto completo en detalle_dieta (JSONB).
- *
- * La restricción UNIQUE de receta_id impide más de una dieta
- * por receta. No se reemplaza una dieta existente.
+ * Los campos específicos se guardan en detalle_dieta (JSONB).
+ * Se mantienen las columnas anteriores para compatibilidad.
  */
 export async function registrarDietaDAO(datos) {
   const detalle =
@@ -229,8 +165,8 @@ export async function registrarDietaDAO(datos) {
       : {};
 
   const datosInsertar = {
-    receta_id: datos.receta_id,
-    tipo_dieta: datos.tipo_dieta,
+    receta_id: Number(datos.receta_id),
+    tipo_dieta: String(datos.tipo_dieta).trim(),
     opciones_proteina:
       detalle.opciones_proteina || null,
     opciones_vegetales:
@@ -257,7 +193,7 @@ export async function registrarDietaDAO(datos) {
   if (error) {
     if (error.code === '23505') {
       throw new Error(
-        'Esta receta ya tiene una dieta registrada. No se puede registrar otra.'
+        'Esta receta ya tiene una dieta registrada.'
       );
     }
 

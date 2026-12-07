@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/dieta/dietaServicio.js');
 
 /**
  * ============================================================
@@ -89,7 +91,7 @@ export async function obtenerDietaServicio(recetaId) {
   try {
     return await consultarDietaPorRecetaDAO(id);
   } catch (error) {
-    console.error('Error consultando dieta:', error);
+    log.error('Error consultando dieta:', error);
     throw new Error(MENSAJE_ERROR_CARGAR);
   }
 }
@@ -99,7 +101,7 @@ export async function obtenerTiposDietaServicio() {
     const tipos = await consultarTiposDietaDAO();
     return Array.isArray(tipos) ? tipos : [];
   } catch (error) {
-    console.error('Error cargando tipos de dieta:', error);
+    log.error('Error cargando tipos de dieta:', error);
     throw new Error(MENSAJE_ERROR_CARGAR);
   }
 }
@@ -118,7 +120,7 @@ export async function obtenerRecetasDisponiblesParaDietaServicio(
 
     return Array.isArray(resultado) ? resultado : [];
   } catch (error) {
-    console.error('Error cargando recetas disponibles:', error);
+    log.error('Error cargando recetas disponibles:', error);
     throw new Error(MENSAJE_ERROR_CARGAR);
   }
 }
@@ -152,7 +154,7 @@ export async function registrarDietaServicio(datos) {
   try {
     return await registrarDietaDAO(datosNormalizados);
   } catch (error) {
-    console.error('RF54: error registrando dieta:', error);
+    log.error('RF54: error registrando dieta:', error);
     throw new Error(
       error?.message?.includes('ya tiene una dieta')
         ? error.message

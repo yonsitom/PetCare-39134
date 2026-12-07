@@ -1,3 +1,5 @@
+import { createLogger } from '../utils/logger';
+const log = createLogger('src/atenciones/atenciones.jsx');
 
 import React, {
   useCallback,
@@ -147,7 +149,7 @@ export default function AtencionesScreen() {
         Array.isArray(listaMascotas) ? listaMascotas : []
       );
     } catch (error) {
-      console.error('RF09: error al cargar atenciones:', error);
+      log.error('RF09: error al cargar atenciones:', error);
       setErrorCarga(MENSAJE_ERROR_LISTADO);
     } finally {
       setCargando(false);
@@ -179,7 +181,7 @@ export default function AtencionesScreen() {
 
       setActividades(Array.from(actividadesUnicas.values()));
     } catch (error) {
-      console.error('RF10: error al cargar actividades:', error);
+      log.error('RF10: error al cargar actividades:', error);
       setErrorActividades(MENSAJE_ERROR_ACTIVIDADES);
     }
   }, []);
@@ -402,7 +404,7 @@ export default function AtencionesScreen() {
         ]
       );
     } catch (error) {
-      console.error('Error al registrar atención:', error);
+      log.error('Error al registrar atención:', error);
 
       Alert.alert(
         'Error',

@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/atencion/avisosProximosVencerServicio.js');
 
 /**
  * ============================================================
@@ -8,7 +10,8 @@
  * Regla:
  * - Solo actividades Pendientes.
  * - Solo actividades no eliminadas.
- * - Fecha prevista desde ahora hasta las próximas 24 horas.
+ * - Su cita (fecha y hora) cae desde ahora hasta las próximas
+ *   24 horas. Las actividades ya no tienen fecha propia.
  *
  * MVC:
  * Vista -> Controlador -> Servicio -> DAO -> Supabase.
@@ -20,7 +23,7 @@
  * TDD:
  * CP01: mostrar aviso correctamente.
  * CP02: error al aplicar el aviso visual.
- * CP03: fecha prevista inválida.
+ * CP03: fecha de la cita inválida.
  * CP04: error al verificar el vencimiento.
  * ============================================================
  */
@@ -40,7 +43,7 @@ const MENSAJES = {
     'No se pudo mostrar el aviso de actividad a vencer. Intente nuevamente',
 
   fechaInvalida:
-    'No se pudo verificar la fecha prevista de la actividad',
+    'No se pudo verificar la fecha de la cita de la actividad',
 
   errorVencimiento:
     'No se pudo verificar el vencimiento de la actividad',
@@ -49,6 +52,23 @@ const MENSAJES = {
 /**
  * Comprueba si una fecha es válida.
  */
+/**
+ * Fecha y hora del evento de la actividad: su cita.
+ * Acepta la cita anidada (actividad.cita) o los campos planos
+ * fecha_programada / hora_cita.
+ */
+function obtenerFechaEvento(actividad) {
+  const fecha =
+    actividad?.cita?.fecha_programada ?? actividad?.fecha_programada;
+
+  if (!fecha) return null;
+
+  const hora = actividad?.cita?.hora_cita ?? actividad?.hora_cita ?? '00:00';
+  const texto = `${String(fecha).slice(0, 10)}T${String(hora).slice(0, 5)}:00`;
+
+  return esFechaValida(texto) ? new Date(texto) : null;
+}
+
 function esFechaValida(fecha) {
   if (!fecha) {
     return false;
@@ -164,17 +184,15 @@ export function crearAvisosProximosVencerService({
           continue;
         }
 
-        if (!esFechaValida(actividad.fecha_prevista)) {
+        const fechaActividad = obtenerFechaEvento(actividad);
+
+        if (!fechaActividad) {
           return {
             ok: false,
             avisos: [],
             mensaje: MENSAJES.fechaInvalida,
           };
         }
-
-        const fechaActividad = new Date(
-          actividad.fecha_prevista
-        );
 
         const tiempoActividad = fechaActividad.getTime();
         const tiempoActual = new Date(ahora).getTime();
@@ -204,7 +222,7 @@ export function crearAvisosProximosVencerService({
           aplicarAvisoVisual(aviso);
         }
       } catch (error) {
-        console.error(
+        log.error(
           'RF11: error al aplicar el aviso visual:',
           error
         );
@@ -226,7 +244,7 @@ export function crearAvisosProximosVencerService({
             : null,
       };
     } catch (error) {
-      console.error(
+      log.error(
         'RF11: error consultando avisos próximos a vencer:',
         error
       );

@@ -52,6 +52,8 @@ jest.mock('../../components/layout/MenuLateralDerecho', () => {
 jest.mock('../../dao/propietario/propietarioDAO', () => ({
   consultarPropietarioPorId: jest.fn(),
   consultarMascotasPorPropietario: jest.fn(),
+  buscarPorCriterio: jest.fn(),
+  actualizarEstado: jest.fn(),
 }));
 
 describe('RF14 - Consultar las mascotas asociadas a un propietario', () => {
@@ -76,7 +78,7 @@ describe('RF14 - Consultar las mascotas asociadas a un propietario', () => {
       { mascota_id: 'mas-002', nombre: 'Michi' },
     ]);
 
-    render(<FichaPropietario />);
+    await render(<FichaPropietario />);
 
     await waitFor(() => {
       expect(screen.getByText('Firulais')).toBeTruthy();
@@ -91,7 +93,7 @@ describe('RF14 - Consultar las mascotas asociadas a un propietario', () => {
   test('CP02 - muestra el mensaje cuando el propietario no tiene mascotas', async () => {
     consultarMascotasPorPropietario.mockResolvedValue([]);
 
-    render(<FichaPropietario />);
+    await render(<FichaPropietario />);
 
     await waitFor(() => {
       expect(
@@ -108,7 +110,7 @@ describe('RF14 - Consultar las mascotas asociadas a un propietario', () => {
 
     consultarPropietarioPorId.mockRejectedValue(error);
 
-    render(<FichaPropietario />);
+    await render(<FichaPropietario />);
 
     await waitFor(() => {
       expect(
@@ -124,7 +126,7 @@ describe('RF14 - Consultar las mascotas asociadas a un propietario', () => {
       new Error('Error simulado de consulta de mascotas')
     );
 
-    render(<FichaPropietario />);
+    await render(<FichaPropietario />);
 
     await waitFor(() => {
       expect(

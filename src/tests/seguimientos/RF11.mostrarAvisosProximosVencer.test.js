@@ -7,7 +7,7 @@
  *
  * CP01: mostrar aviso y destacar actividad próxima a vencer.
  * CP02: error al aplicar el aviso visual.
- * CP03: fecha prevista inválida.
+ * CP03: fecha de la cita inválida.
  * CP04: error al verificar el vencimiento.
  * ============================================================
  */
@@ -30,7 +30,7 @@ describe('RF11 - Mostrar avisos próximos a vencer', () => {
     actividad_id: 101,
     atencion_id: 20,
     estado: 'Pendiente',
-    fecha_prevista: '2026-10-29T22:00:00',
+    cita: { fecha_programada: '2026-10-29', hora_cita: '22:00:00' },
     nombre_mascota: 'Firulais',
     tipo: 'Medicación',
     eliminado: false,
@@ -72,19 +72,19 @@ describe('RF11 - Mostrar avisos próximos a vencer', () => {
           {
             actividad_id: 102,
             estado: 'Pendiente',
-            fecha_prevista: '2026-10-30T12:00:00',
+            cita: { fecha_programada: '2026-10-30', hora_cita: '12:00:00' },
             eliminado: false,
           },
           {
             actividad_id: 103,
             estado: 'Completada',
-            fecha_prevista: '2026-10-29T15:00:00',
+            cita: { fecha_programada: '2026-10-29', hora_cita: '15:00:00' },
             eliminado: false,
           },
           {
             actividad_id: 104,
             estado: 'Pendiente',
-            fecha_prevista: '2026-10-29T09:00:00',
+            cita: { fecha_programada: '2026-10-29', hora_cita: '09:00:00' },
             eliminado: false,
           },
         ]);
@@ -155,11 +155,11 @@ describe('RF11 - Mostrar avisos próximos a vencer', () => {
   );
 
   // ==========================================================
-  // CP03 — FECHA PREVISTA INVÁLIDA
+  // CP03 — FECHA DE LA CITA INVÁLIDA
   // ==========================================================
 
   test(
-    'CP03: debe informar cuando la fecha prevista de una actividad es inválida',
+    'CP03: debe informar cuando la fecha de la cita de una actividad es inválida',
     async () => {
       repositorio.consultarActividadesProximasAVencer
         .mockResolvedValue([
@@ -167,7 +167,7 @@ describe('RF11 - Mostrar avisos próximos a vencer', () => {
             actividad_id: 105,
             atencion_id: 20,
             estado: 'Pendiente',
-            fecha_prevista: 'fecha-invalida',
+            cita: { fecha_programada: 'fecha-invalida' },
             eliminado: false,
           },
         ]);
@@ -179,7 +179,7 @@ describe('RF11 - Mostrar avisos próximos a vencer', () => {
       expect(resultado.avisos).toEqual([]);
 
       expect(resultado.mensaje).toBe(
-        'No se pudo verificar la fecha prevista de la actividad'
+        'No se pudo verificar la fecha de la cita de la actividad'
       );
 
       expect(aplicarAvisoVisual).not.toHaveBeenCalled();

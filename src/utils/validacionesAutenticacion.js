@@ -1,3 +1,4 @@
+import { esCorreoValido } from './validacionesComunes';
 
 export function validarCampos(correo, contrasena) {
   if (!correo?.trim() || !contrasena) {
@@ -14,9 +15,8 @@ export function validarCampos(correo, contrasena) {
 }
 
 export function validarCorreo(correo) {
-  const formatoCorreo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  if (!formatoCorreo.test(correo.trim())) {
+  if (!esCorreoValido(correo.trim())) {
     return {
       valido: false,
       mensaje: 'Ingrese un correo electrónico válido.',

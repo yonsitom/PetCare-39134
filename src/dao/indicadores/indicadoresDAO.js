@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/indicadores/indicadoresDAO.js');
 
 /**
  * ============================================================
@@ -42,7 +44,7 @@ export async function consultarTodosLosIndicadores(filtros = {}) {
   );
 
   if (error) {
-    console.error(
+    log.error(
       "Error al consultar la función de indicadores de Supabase:",
       error
     );

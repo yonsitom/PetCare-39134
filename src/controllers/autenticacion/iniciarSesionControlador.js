@@ -1,3 +1,6 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/controllers/autenticacion/iniciarSesionControlador.js');
+import { esCorreoValido } from '../../utils/validacionesComunes';
 
 /*
  * RF01 — CUS01: Inicio de sesión.
@@ -54,7 +57,6 @@ ERROR_CONEXION:
     'Inicio de sesión exitoso.',
 });
 
-const FORMATO_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function crearResultado({
   mensaje,
@@ -192,7 +194,7 @@ export function crearControladorInicioSesion({
     }
 
     // E3: validar el formato del correo antes de autenticar.
-    if (!FORMATO_CORREO.test(correo)) {
+    if (!esCorreoValido(correo)) {
       return crearResultado({
         mensaje: MENSAJES_INICIO_SESION.CORREO_INVALIDO,
         tipoMensaje: 'advertencia',
@@ -223,7 +225,7 @@ export function crearControladorInicioSesion({
         try {
           await cerrarSesion();
         } catch (errorCierre) {
-          console.error(
+          log.error(
             'RF01 — No se pudo cerrar la sesión no autorizada:',
             errorCierre?.message || errorCierre
           );
@@ -257,7 +259,7 @@ export function crearControladorInicioSesion({
         try {
           await cerrarSesion();
         } catch (errorCierre) {
-          console.error(
+          log.error(
             'RF01 — Error al cerrar la sesión incompleta:',
             errorCierre?.message || errorCierre
           );

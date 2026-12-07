@@ -22,11 +22,11 @@
 import {
   programarCita,
   cancelarCita,
-} from '../../services/servicios/citasServicio';
+} from '../../services/citas/citasServicio';
 
-import * as citasDAO from '../../dao/dietaCita/citasDAO';
+import * as citasDAO from '../../dao/citas/citasDAO';
 
-jest.mock('../../dao/dietaCita/citasDAO', () => ({
+jest.mock('../../dao/citas/citasDAO', () => ({
   buscarMascotaPorHistoria: jest.fn(),
   buscarCitaDuplicada: jest.fn(),
   insertarCita: jest.fn(),

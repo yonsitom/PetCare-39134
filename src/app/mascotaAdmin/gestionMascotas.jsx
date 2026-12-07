@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/mascotaAdmin/gestionMascotas.jsx');
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -12,6 +14,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  BackHandler,
 } from 'react-native';
 import { router } from 'expo-router';
 import { supabase } from '../../services/supabase';
@@ -23,6 +26,7 @@ import {
   consultarMascotasAdministracion,
   gestionarEstadoMascota,
 } from '../../services/administracion/mascotasService';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -41,9 +45,17 @@ const C = {
 const FILTROS = ['Todas', 'Activas', 'Inactivas'];
 
 function obtenerEstado(mascota) {
-  const estado = String(mascota?.estado ?? 'Activo').trim().toLowerCase();
+  const estado = String(mascota?.estado ?? 'Activo')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
 
-  return ['inactivo', 'inactiva', 'desactivado', 'desactivada'].includes(estado)
+  // Cubre "Inactivo", "inactiva", "Desactivado", "Baja", false...
+  return estado.startsWith('inactiv') ||
+    estado.startsWith('desactiv') ||
+    estado === 'baja' ||
+    estado === 'false'
     ? 'Inactiva'
     : 'Activa';
 }
@@ -139,7 +151,7 @@ export default function GestionMascotas() {
       setNombreUsuario(data.nombre_completo || 'Usuario');
       setRolUsuario(data.rol || 'Asistente');
     } catch (e) {
-      console.error('Error al cargar perfil:', e);
+      log.error('Error al cargar perfil:', e);
     }
   }, []);
 
@@ -159,7 +171,7 @@ export default function GestionMascotas() {
       // ASSERT: Mantener un arreglo válido para renderizar los resultados.
       setMascotas(Array.isArray(resultado) ? resultado : []);
     } catch (e) {
-      console.error('Error al cargar mascotas:', e);
+      log.error('Error al cargar mascotas:', e);
 
       setError(
         e?.message ||
@@ -196,13 +208,31 @@ useEffect(() => {
   };
 }, [cargarPerfil, cargarMascotas]);
 
+  // Cantidad por filtro (se ven en los botones de filtro).
+  const conteoFiltros = useMemo(() => {
+    const activas = mascotas.filter(
+      (mascota) => obtenerEstado(mascota) === 'Activa'
+    ).length;
+
+    return {
+      Todas: mascotas.length,
+      Activas: activas,
+      Inactivas: mascotas.length - activas,
+    };
+  }, [mascotas]);
+
   const mascotasFiltradas = useMemo(() => {
     if (filtroActivo === 'Todas') {
       return mascotas;
     }
 
+    // Antes se comparaba "Inactivas" (filtro, plural) con
+    // "Inactiva" (estado, singular) y nunca coincidía: por eso
+    // los filtros salían en cero.
+    const estadoBuscado = filtroActivo === 'Activas' ? 'Activa' : 'Inactiva';
+
     return mascotas.filter(
-      (mascota) => obtenerEstado(mascota) === filtroActivo
+      (mascota) => obtenerEstado(mascota) === estadoBuscado
     );
   }, [mascotas, filtroActivo]);
 
@@ -239,7 +269,7 @@ useEffect(() => {
         setMascotaSeleccionada(detalle);
       }
     } catch (e) {
-      console.error('Error al consultar detalle:', e);
+      log.error('Error al consultar detalle:', e);
       Alert.alert(
         'Error',
         'No se pudo cargar toda la información de la mascota.'
@@ -325,7 +355,7 @@ useEffect(() => {
 
       await cargarMascotas(busqueda);
     } catch (e) {
-      console.error('Error al cambiar el estado de la mascota:', e);
+      log.error('Error al cambiar el estado de la mascota:', e);
 
       // ASSERT: No presentar el cambio como exitoso si hubo un error.
       setMascotas(listaAnterior);
@@ -354,56 +384,57 @@ useEffect(() => {
       setMenuAbierto(false);
       router.replace('/');
     } catch (e) {
-      console.error('Error al cerrar sesión:', e);
+      log.error('Error al cerrar sesión:', e);
       Alert.alert('Error', 'No se pudo cerrar la sesión.');
     }
   };
 
   const volverAdministracion = () => router.replace('/administracion/administracion');
 
+  // Botón "atrás" de Android: desde la ficha vuelve a la lista de
+  // Gestión de mascotas (antes salía al panel de Administración).
+  useEffect(() => {
+    if (vista !== 'detalle') return undefined;
+
+    const suscripcion = BackHandler.addEventListener(
+      'hardwareBackPress',
+      () => {
+        volverAlListado();
+        return true;
+      }
+    );
+
+    return () => suscripcion.remove();
+  }, [vista]);
+
   return (
     <SafeAreaView style={styles.contenedor}>
       <StatusBar barStyle="dark-content" backgroundColor={C.blanco} />
 
       <EncabezadoPetCare
-        nombreUsuario={nombreUsuario}
-        rolUsuario={rolUsuario}
+        migas={
+          vista === 'detalle'
+            ? [
+                { etiqueta: 'Inicio', ruta: '/inicio' },
+                { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+                { etiqueta: 'Gestión de mascotas', onPress: volverAlListado },
+                { etiqueta: mascotaSeleccionada?.nombre || 'Ficha de la mascota' },
+              ]
+            : [
+                { etiqueta: 'Inicio', ruta: '/inicio' },
+                { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+                { etiqueta: 'Gestión de mascotas' },
+              ]
+        }
         onAbrirMenu={() => setMenuAbierto(true)}
       />
 
       <View style={styles.contenido}>
-        <View style={styles.migas}>
-          <Text
-            style={styles.enlaceMiga}
-            onPress={() => router.replace('/inicio')}
-          >
-            Inicio
-          </Text>
-          <Text style={styles.separador}> / </Text>
-          <Text
-            style={styles.enlaceMiga}
-            onPress={volverAdministracion}
-          >
-            Administración
-          </Text>
-
-          {vista === 'detalle' && (
-            <>
-              <Text style={styles.separador}> / </Text>
-              <Text style={styles.migaActual}>Ficha de la mascota</Text>
-            </>
-          )}
-        </View>
 
         {vista === 'lista' ? (
           <>
             <View style={styles.encabezadoPagina}>
-              <TouchableOpacity
-                style={styles.botonVolver}
-                onPress={volverAdministracion}
-              >
-                <Text style={styles.flechaVolver}>‹</Text>
-              </TouchableOpacity>
+              <BotonVolver onPress={volverAdministracion} />
 
               <View style={styles.bloqueTitulo}>
                 <Text style={styles.titulo}>Gestión de mascotas</Text>
@@ -460,7 +491,7 @@ useEffect(() => {
                         seleccionado && styles.textoFiltroSeleccionado,
                       ]}
                     >
-                      {filtro}
+                      {filtro} ({conteoFiltros[filtro] ?? 0})
                     </Text>
                   </TouchableOpacity>
                 );
@@ -534,11 +565,16 @@ useEffect(() => {
                           </View>
 
                           <View style={styles.datosTarjeta}>
-                            <Text style={styles.codigo}>
-                              Código: {mascota.numero_historia || 'No registrado'}
+                            <Text style={styles.nombreTarjeta}>
+                              {mascota.nombre || 'Mascota sin nombre'}
                             </Text>
                             <Text style={styles.tipoAnimal}>
-                              {mascota.especie || 'Tipo de animal no registrado'}
+                              {[mascota.especie, mascota.raza]
+                                .filter(Boolean)
+                                .join(' · ') || 'Especie no registrada'}
+                            </Text>
+                            <Text style={styles.codigoSecundario}>
+                              Historia clínica: {mascota.numero_historia || '—'}
                             </Text>
                             <Text style={styles.propietario}>
                               Propietario: {obtenerPropietario(mascota)}
@@ -590,12 +626,7 @@ useEffect(() => {
         ) : (
           <View style={styles.detalleContenedor}>
             <View style={styles.encabezadoDetalle}>
-              <TouchableOpacity
-                style={styles.botonVolver}
-                onPress={volverAlListado}
-              >
-                <Text style={styles.flechaVolver}>‹</Text>
-              </TouchableOpacity>
+              <BotonVolver onPress={volverAlListado} />
 
               <View style={styles.bloqueTitulo}>
                 <Text style={styles.titulo}>Ficha de la mascota</Text>
@@ -626,7 +657,7 @@ useEffect(() => {
                     {mascotaSeleccionada.nombre || 'Mascota sin nombre'}
                   </Text>
                   <Text style={styles.codigoFicha}>
-                    Código: {mascotaSeleccionada.numero_historia || 'No registrado'}
+                    Historia clínica: {mascotaSeleccionada.numero_historia || '—'}
                   </Text>
 
                   <View style={styles.separadorFicha} />
@@ -997,6 +1028,8 @@ const styles = StyleSheet.create({
   iconoAvatar: { fontSize: 24 },
   datosTarjeta: { flex: 1, minWidth: 0 },
   codigo: { color: C.texto, fontSize: 15, fontWeight: '800' },
+  nombreTarjeta: { color: C.texto, fontSize: 17, fontWeight: '800' },
+  codigoSecundario: { color: C.secundario, fontSize: 12, marginTop: 4 },
   tipoAnimal: {
     color: C.primario,
     fontSize: 13,

@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/atenciones/registrarAtencion.jsx');
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -180,7 +182,6 @@ export default function RegistrarActividadScreen() {
 
   const [tipos, setTipos] = useState([]);
   const [tipoSeleccionado, setTipoSeleccionado] = useState(null);
-  const [fechaPrevista, setFechaPrevista] = useState(fechaActualISO());
   const [observaciones, setObservaciones] = useState('');
   const [detalle, setDetalle] = useState({});
 
@@ -235,7 +236,7 @@ export default function RegistrarActividadScreen() {
           setTipos(disponibles);
         }
       } catch (error) {
-        console.error('Error cargando tipos de actividad:', error);
+        log.error('Error cargando tipos de actividad:', error);
 
         if (activo) {
           Alert.alert(
@@ -296,13 +297,6 @@ export default function RegistrarActividadScreen() {
       return;
     }
 
-    if (!fechaValida(fechaPrevista)) {
-      Alert.alert(
-        'Fecha no válida',
-        'Ingresa una fecha real con el formato AAAA-MM-DD. Por ejemplo: 2026-10-30.'
-      );
-      return;
-    }
 
     if (campos.length === 0) {
       Alert.alert(
@@ -358,7 +352,6 @@ export default function RegistrarActividadScreen() {
         atencion_id: atencionId,
         tipo_id: tipoId,
         tipo: tipoSeleccionado.nombre,
-        fecha_prevista: fechaPrevista.trim(),
         observaciones: observaciones.trim(),
         detalle: detalleLimpio,
       });
@@ -382,7 +375,7 @@ export default function RegistrarActividadScreen() {
         { cancelable: false }
       );
     } catch (error) {
-      console.error('Error registrando actividad:', error);
+      log.error('Error registrando actividad:', error);
 
       Alert.alert(
         'No se pudo registrar',
@@ -405,7 +398,7 @@ export default function RegistrarActividadScreen() {
       setMenuAbierto(false);
       router.replace('/');
     } catch (error) {
-      console.error('Error cerrando sesión:', error);
+      log.error('Error cerrando sesión:', error);
 
       Alert.alert(
         'Error',
@@ -417,7 +410,12 @@ export default function RegistrarActividadScreen() {
   return (
     <SafeAreaView style={s.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Detalle de atención', ruta: '/atenciones/detalleAtencion', params: { atencion_id: atencionId } },
+          { etiqueta: 'Registrar actividad' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -432,12 +430,6 @@ export default function RegistrarActividadScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text
-          style={s.migas}
-          onPress={() => router.replace('/atenciones/atenciones')}
-        >
-          Atenciones / Registrar actividad
-        </Text>
 
         <Text style={s.titulo}>
           Actividades de la atención
@@ -560,19 +552,6 @@ export default function RegistrarActividadScreen() {
             </>
           )}
 
-          <Text style={s.etiqueta}>
-            Fecha prevista * (AAAA-MM-DD)
-          </Text>
-
-          <TextInput
-            value={fechaPrevista}
-            onChangeText={setFechaPrevista}
-            placeholder="2026-10-30"
-            placeholderTextColor={C.secundario}
-            style={s.input}
-            autoCapitalize="none"
-            editable={!guardando}
-          />
 
           <Text style={s.etiqueta}>
             Observaciones generales *

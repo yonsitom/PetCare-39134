@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/historialCambios/index.jsx');
 /**
  * ============================================================
  * PETCARE - HISTORIAL DE CAMBIOS
@@ -32,6 +34,9 @@ import {
 } from "expo-router";
 
 import EncabezadoPetCare from "../../components/layout/EncabezadoPetCare";
+import BotonVolver from "../../components/layout/BotonVolver";
+import CampoFecha from "../../components/comunes/CampoFecha";
+import { fechaHoyISO } from "../../utils/agendaCitas";
 
 import {
     cargarHistorialCambios,
@@ -50,6 +55,34 @@ const ACCIONES = [
 ];
 
 const LIMITE_PAGINA = 20;
+
+// Accesos rápidos del filtro de fechas.
+const RANGOS = [
+    { valor: "todo", etiqueta: "Todo" },
+    { valor: "hoy", etiqueta: "Hoy" },
+    { valor: "7", etiqueta: "Últimos 7 días" },
+    { valor: "30", etiqueta: "Últimos 30 días" },
+];
+
+function calcularRango(valor) {
+    const hoy = new Date();
+    const hasta = fechaHoyISO(hoy);
+
+    if (valor === "hoy") return [hasta, hasta];
+    if (valor === "7") return [fechaHoyISO(new Date(hoy.getTime() - 6 * 86400000)), hasta];
+    if (valor === "30") return [fechaHoyISO(new Date(hoy.getTime() - 29 * 86400000)), hasta];
+
+    return ["", ""];
+}
+
+function iniciales(nombre) {
+    return String(nombre || "?")
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((parte) => parte.charAt(0).toUpperCase())
+        .join("");
+}
 
 // ============================================================
 // FUNCIONES AUXILIARES
@@ -80,6 +113,7 @@ function obtenerEtiquetaEntidad(entidad) {
         atenciones: "Atenciones",
         actividades: "Actividades",
         perfiles: "Usuarios",
+        contactos_referencia: "Contactos de referencia",
     };
 
     return etiquetas[entidad] || entidad || "Sin entidad";
@@ -115,6 +149,15 @@ function obtenerDescripcionRegistro(registro) {
         return datos.numero_historia
             ? `Historia: ${datos.numero_historia}`
             : "Registro de atención";
+    }
+
+    // Contacto de referencia de un propietario.
+    if (entidad === "contactos_referencia") {
+        return datos.nombres_apellidos
+            ? `Contacto: ${datos.nombres_apellidos}${
+                  datos.parentesco ? ` (${datos.parentesco})` : ""
+              } · Propietario N.º ${datos.propietario_id ?? "—"}`
+            : "Contacto de referencia";
     }
 
     if (entidad === "perfiles") {
@@ -182,6 +225,9 @@ export default function HistorialCambios() {
     const [error, setError] = useState("");
 
     const [accion, setAccion] = useState("Todos");
+    const [fechaDesde, setFechaDesde] = useState("");
+    const [fechaHasta, setFechaHasta] = useState("");
+    const [rango, setRango] = useState("todo");
 
     const [filtrosAplicados, setFiltrosAplicados] = useState({
         tipoAccion: "Todos",
@@ -238,7 +284,7 @@ export default function HistorialCambios() {
                 Math.max(1, Math.ceil(cantidadTotal / limite))
             );
         } catch (e) {
-            console.error(
+            log.error(
                 "Error al consultar historial:",
                 e
             );
@@ -282,22 +328,59 @@ export default function HistorialCambios() {
     // APLICAR FILTRO DE ACCIÓN
     // --------------------------------------------------------
 
-    function seleccionarAccion(valor) {
-        setAccion(valor);
+    // Aplica acción + fechas y vuelve a la página 1.
+    function aplicarFiltros({
+        tipoAccion = accion,
+        desde = fechaDesde,
+        hasta = fechaHasta,
+    } = {}) {
+        // Si las fechas quedaron al revés, se ordenan solas.
+        const [inicio, fin] =
+            desde && hasta && desde > hasta ? [hasta, desde] : [desde, hasta];
 
         setFiltrosAplicados({
-            tipoAccion: valor,
-
-            // Se mantienen estos valores neutros para conservar
-            // la estructura esperada por el controlador actual.
+            tipoAccion,
             entidad: "Todos",
-            fechaDesde: "",
-            fechaHasta: "",
-
+            fechaDesde: inicio,
+            fechaHasta: fin,
             pagina: 1,
             limite: LIMITE_PAGINA,
         });
     }
+
+    function seleccionarAccion(valor) {
+        setAccion(valor);
+        aplicarFiltros({ tipoAccion: valor });
+    }
+
+    function seleccionarRango(valor) {
+        const [desde, hasta] = calcularRango(valor);
+
+        setRango(valor);
+        setFechaDesde(desde);
+        setFechaHasta(hasta);
+        aplicarFiltros({ desde, hasta });
+    }
+
+    function cambiarFecha(campo, valor) {
+        const desde = campo === "desde" ? valor : fechaDesde;
+        const hasta = campo === "hasta" ? valor : fechaHasta;
+
+        setFechaDesde(desde);
+        setFechaHasta(hasta);
+        setRango(desde || hasta ? "personalizado" : "todo");
+        aplicarFiltros({ desde, hasta });
+    }
+
+    function limpiarFiltros() {
+        setAccion("Todos");
+        setFechaDesde("");
+        setFechaHasta("");
+        setRango("todo");
+        aplicarFiltros({ tipoAccion: "Todos", desde: "", hasta: "" });
+    }
+
+    const hayFiltros = accion !== "Todos" || Boolean(fechaDesde || fechaHasta);
 
     // --------------------------------------------------------
     // PAGINACIÓN
@@ -353,9 +436,12 @@ export default function HistorialCambios() {
             />
 
             <EncabezadoPetCare
-                titulo="Historial de cambios"
+              migas={[
+                { etiqueta: 'Inicio', ruta: '/inicio' },
+                { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+                { etiqueta: 'Historial de cambios' },
+              ]}
                 mostrarNotificaciones={false}
-                onAbrirMenu={() => router.push("/inicio")}
             />
 
             <ScrollView
@@ -372,58 +458,83 @@ export default function HistorialCambios() {
                 {/* RUTA Y TÍTULO */}
 
                 <View style={styles.encabezadoPagina}>
-                    <Text style={styles.ruta}>
-                        <Text
-                            style={styles.rutaEnlace}
-                            onPress={() => router.push("/inicio")}
-                        >
-                            Inicio
-                        </Text>
-
-                        <Text style={styles.separadorRuta}>
-                            {" / "}
-                        </Text>
-
-                        <Text
-                            style={styles.rutaEnlace}
-                            onPress={volverAdministracion}
-                        >
-                            Administración
-                        </Text>
-
-                        <Text style={styles.separadorRuta}>
-                            {" / "}
-                        </Text>
-
-                        <Text style={styles.rutaActual}>
-                            Historial de cambios
-                        </Text>
-                    </Text>
 
                     <View style={styles.filaTitulo}>
-                        <TouchableOpacity
-                            style={styles.botonVolver}
-                            onPress={volverAdministracion}
-                            accessibilityLabel="Volver a administración"
-                        >
-                            <Text style={styles.simboloVolver}>
-                                {"<"}
+                        <BotonVolver onPress={volverAdministracion} />
+
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.titulo}>
+                                Historial de cambios
                             </Text>
-                        </TouchableOpacity>
 
-                        <Text style={styles.titulo}>
-                            Historial de cambios
-                        </Text>
+                            <Text style={styles.subtitulo}>
+                                Operaciones registradas en el sistema y quién las hizo.
+                            </Text>
+                        </View>
                     </View>
-
-                    <Text style={styles.subtitulo}>
-                        Consulta las operaciones registradas en el sistema.
-                    </Text>
                 </View>
 
                 {/* FILTRO ÚNICO */}
 
                 <View style={styles.tarjetaFiltro}>
+                    <View style={styles.cabeceraFiltro}>
+                        <Text style={styles.etiquetaFiltro}>FECHA</Text>
+
+                        {hayFiltros && (
+                            <TouchableOpacity onPress={limpiarFiltros}>
+                                <Text style={styles.limpiarFiltros}>Limpiar filtros</Text>
+                            </TouchableOpacity>
+                        )}
+                    </View>
+
+                    <View style={styles.opcionesFiltro}>
+                        {RANGOS.map((opcion) => {
+                            const seleccionada = rango === opcion.valor;
+
+                            return (
+                                <TouchableOpacity
+                                    key={opcion.valor}
+                                    style={[
+                                        styles.opcionFiltro,
+                                        seleccionada && styles.opcionFiltroActiva,
+                                    ]}
+                                    onPress={() => seleccionarRango(opcion.valor)}
+                                    disabled={cargando}
+                                    activeOpacity={0.75}
+                                >
+                                    <Text
+                                        style={[
+                                            styles.textoOpcion,
+                                            seleccionada && styles.textoOpcionActivo,
+                                        ]}
+                                    >
+                                        {opcion.etiqueta}
+                                    </Text>
+                                </TouchableOpacity>
+                            );
+                        })}
+                    </View>
+
+                    {/* Calendario: rango personalizado */}
+                    <View style={styles.filaFechas}>
+                        <CampoFecha
+                            etiqueta="Desde"
+                            valor={fechaDesde}
+                            onCambiar={(valor) => cambiarFecha("desde", valor)}
+                            fechaMaxima={fechaHasta || fechaHoyISO()}
+                            marcarRango={{ desde: fechaDesde, hasta: fechaHasta }}
+                        />
+                        <CampoFecha
+                            etiqueta="Hasta"
+                            valor={fechaHasta}
+                            onCambiar={(valor) => cambiarFecha("hasta", valor)}
+                            fechaMaxima={fechaHoyISO()}
+                            marcarRango={{ desde: fechaDesde, hasta: fechaHasta }}
+                        />
+                    </View>
+
+                    <View style={styles.separadorFiltro} />
+
                     <Text style={styles.etiquetaFiltro}>
                         TIPO DE ACCIÓN
                     </Text>
@@ -527,7 +638,7 @@ export default function HistorialCambios() {
                         </Text>
 
                         <Text style={styles.textoVacio}>
-                            No se encontraron registros para el tipo de acción seleccionado.
+                            No hay registros con los filtros elegidos. Prueba con otro rango de fechas o tipo de acción.
                         </Text>
                     </View>
                 )}
@@ -610,9 +721,24 @@ export default function HistorialCambios() {
                             <View style={styles.separadorRegistro} />
 
                             <View style={styles.pieRegistro}>
-                                <Text style={styles.usuarioRegistro}>
-                                    Usuario: {registro.usuario_id || "No identificado"}
-                                </Text>
+                                <View style={styles.usuarioFila}>
+                                    <View style={styles.avatarUsuario}>
+                                        <Text style={styles.textoAvatar}>
+                                            {iniciales(registro.usuario_nombre)}
+                                        </Text>
+                                    </View>
+
+                                    <View style={{ flexShrink: 1 }}>
+                                        <Text style={styles.usuarioRegistro} numberOfLines={1}>
+                                            {registro.usuario_nombre || "Usuario no identificado"}
+                                        </Text>
+                                        {registro.rol_usuario ? (
+                                            <Text style={styles.rolRegistro}>
+                                                {registro.rol_usuario}
+                                            </Text>
+                                        ) : null}
+                                    </View>
+                                </View>
 
                                 <Text style={styles.verDetalle}>
                                     Ver detalle →
@@ -689,6 +815,50 @@ export default function HistorialCambios() {
 // ============================================================
 
 const styles = StyleSheet.create({
+    cabeceraFiltro: {
+        flexDirection: "row",
+        justifyContent: "space-between",
+        alignItems: "center",
+    },
+    limpiarFiltros: {
+        color: "#12665E",
+        fontSize: 12,
+        fontWeight: "700",
+    },
+    filaFechas: {
+        flexDirection: "row",
+        flexWrap: "wrap",
+        gap: 10,
+        marginTop: 12,
+    },
+    separadorFiltro: {
+        height: 1,
+        backgroundColor: "#E1E9E7",
+        marginVertical: 14,
+    },
+    usuarioFila: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        flexShrink: 1,
+    },
+    avatarUsuario: {
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        backgroundColor: "#E8F5F1",
+        alignItems: "center",
+        justifyContent: "center",
+    },
+    textoAvatar: {
+        color: "#12665E",
+        fontSize: 11,
+        fontWeight: "800",
+    },
+    rolRegistro: {
+        color: "#64748B",
+        fontSize: 11,
+    },
     contenedor: {
         flex: 1,
         backgroundColor: "#F4F7F6",
@@ -755,26 +925,24 @@ const styles = StyleSheet.create({
     },
 
     titulo: {
-        color: "#173D38",
-        fontSize: 25,
+        color: "#153A36",
+        fontSize: 23,
         fontWeight: "800",
-        flex: 1,
     },
 
     subtitulo: {
-        color: "#7B8983",
+        color: "#64748B",
         fontSize: 12,
-        marginTop: 8,
-        marginLeft: 46,
+        marginTop: 3,
     },
 
     tarjetaFiltro: {
         backgroundColor: "#FFFFFF",
-        borderRadius: 12,
-        padding: 18,
-        marginBottom: 24,
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 18,
         borderWidth: 1,
-        borderColor: "#E5ECE9",
+        borderColor: "#E1E9E7",
     },
 
     etiquetaFiltro: {
@@ -782,7 +950,7 @@ const styles = StyleSheet.create({
         fontSize: 10,
         fontWeight: "800",
         letterSpacing: 0.7,
-        marginBottom: 13,
+        marginBottom: 10,
     },
 
     opcionesFiltro: {

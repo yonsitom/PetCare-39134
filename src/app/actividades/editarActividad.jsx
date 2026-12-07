@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/actividades/editarActividad.jsx');
 
 /**
  * ============================================================
@@ -9,12 +11,16 @@
  * Arquitectura:
  * Vista -> Controlador -> Servicio -> DAO -> Supabase.
  *
+ * Ecografía:
+ * - Los órganos se conservan en detalle.organos.
+ * - Los hallazgos se editan en detalle.hallazgos.
+ * - Las mediciones se conservan en detalle.mediciones_especificas.
+ *
  * Confirmación:
  * - Modal de éxito después de guardar.
  * - Modal de error si falla la actualización.
  * - Al aceptar el éxito, regresa a la pantalla anterior.
- * - Si no existe historial de navegación, abre el detalle
- *   de la actividad sin ejecutar GO_BACK.
+ * - Si no existe historial, abre el detalle de la actividad.
  * ============================================================
  */
 
@@ -40,6 +46,7 @@ import {
   consultarActividadPorId,
   editarActividad,
 } from '../../controllers/actividades/actividadesControlador';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   fondo: '#F4F8F7',
@@ -101,6 +108,7 @@ function validarFecha(fecha) {
 
 function formatearFechaVisible(fecha) {
   if (!validarFecha(fecha)) return '';
+
   const [anio, mes, dia] = fecha.split('-');
   return `${dia}/${mes}/${anio}`;
 }
@@ -158,7 +166,9 @@ function obtenerDetalle(actividad) {
     }
   }
 
-  return detalle && typeof detalle === 'object' ? detalle : {};
+  return detalle && typeof detalle === 'object' && !Array.isArray(detalle)
+    ? detalle
+    : {};
 }
 
 function Campo({
@@ -173,6 +183,7 @@ function Campo({
   return (
     <View>
       <Text style={estilos.etiqueta}>{etiqueta}</Text>
+
       <TextInput
         style={multiline ? estilos.campoMultilinea : estilos.campo}
         value={obtenerTexto(valor)}
@@ -208,7 +219,6 @@ export default function EditarActividadScreen() {
   const [vacunas, setVacunas] = useState([]);
 
   const [descripcion, setDescripcion] = useState('');
-  const [fechaPrevista, setFechaPrevista] = useState('');
   const [observaciones, setObservaciones] = useState('');
   const [campos, setCampos] = useState({});
 
@@ -222,13 +232,8 @@ export default function EditarActividadScreen() {
   const [mensajeResultado, setMensajeResultado] = useState('');
 
   // Calendario.
-  const [calendarioAbierto, setCalendarioAbierto] = useState(false);
-  const [mesCalendario, setMesCalendario] = useState(() => new Date());
 
   const fechaHoy = fechaActualISO();
-  const diasCalendario = obtenerDiasCalendario(mesCalendario);
-  const anioCalendario = mesCalendario.getFullYear();
-  const numeroMesCalendario = mesCalendario.getMonth();
 
   const actualizarCampo = useCallback((nombre, valor) => {
     setCampos((anterior) => ({
@@ -236,6 +241,10 @@ export default function EditarActividadScreen() {
       [nombre]: valor,
     }));
   }, []);
+
+  // ==========================================================
+  // CARGAR ACTIVIDAD
+  // ==========================================================
 
   const cargarActividad = useCallback(async () => {
     if (!actividadId || !Number.isInteger(Number(actividadId))) {
@@ -263,10 +272,6 @@ export default function EditarActividadScreen() {
 
       setDescripcion(
         obtenerTexto(resultado.observaciones || resultado.descripcion)
-      );
-
-      setFechaPrevista(
-        obtenerTexto(resultado.fecha_prevista).slice(0, 10)
       );
 
       setObservaciones(obtenerTexto(detalle.observaciones));
@@ -313,7 +318,7 @@ export default function EditarActividadScreen() {
         proxima_cita: obtenerTexto(resultado.receta?.proxima_cita),
       });
     } catch (e) {
-      console.error('RF32 - Error al cargar actividad:', e);
+      log.error('RF32 - Error al cargar actividad:', e);
       setError(e?.message || 'No se pudo cargar la actividad.');
     } finally {
       setCargando(false);
@@ -345,16 +350,6 @@ export default function EditarActividadScreen() {
   // NAVEGACIÓN SEGURA
   // ==========================================================
 
-  /**
-   * Regresa a la pantalla anterior cuando existe historial.
-   *
-   * Cuando el usuario abre directamente esta ruta o actualiza
-   * el navegador, no existe una pantalla anterior a la cual
-   * regresar. En ese caso se abre el detalle de la actividad.
-   *
-   * Esto evita el error:
-   * The action 'GO_BACK' was not handled by any navigator.
-   */
   function volverSeguro() {
     if (router.canGoBack()) {
       router.back();
@@ -416,66 +411,6 @@ export default function EditarActividadScreen() {
   }
 
   // ==========================================================
-  // CALENDARIO
-  // ==========================================================
-
-  function abrirCalendario() {
-    if (guardando) return;
-
-    let fechaBase;
-
-    if (validarFecha(fechaPrevista) && fechaPrevista > fechaHoy) {
-      const [anio, mes, dia] = fechaPrevista.split('-').map(Number);
-      fechaBase = new Date(anio, mes - 1, dia);
-    } else {
-      const fechaMinima = obtenerDiaSiguienteISO();
-      const [anio, mes, dia] = fechaMinima.split('-').map(Number);
-      fechaBase = new Date(anio, mes - 1, dia);
-    }
-
-    setMesCalendario(
-      new Date(fechaBase.getFullYear(), fechaBase.getMonth(), 1)
-    );
-
-    setCalendarioAbierto(true);
-  }
-
-  function cambiarMes(diferencia) {
-    setMesCalendario((actual) => {
-      const siguiente = new Date(
-        actual.getFullYear(),
-        actual.getMonth() + diferencia,
-        1
-      );
-
-      const primerMesPermitido = new Date(
-        Number(fechaHoy.slice(0, 4)),
-        Number(fechaHoy.slice(5, 7)) - 1,
-        1
-      );
-
-      if (siguiente < primerMesPermitido) return actual;
-      return siguiente;
-    });
-  }
-
-  function seleccionarFecha(dia) {
-    if (!dia || guardando) return;
-
-    const fechaSeleccionada = [
-      anioCalendario,
-      String(numeroMesCalendario + 1).padStart(2, '0'),
-      String(dia).padStart(2, '0'),
-    ].join('-');
-
-    if (fechaSeleccionada <= fechaHoy) return;
-
-    setFechaPrevista(fechaSeleccionada);
-    setError('');
-    setCalendarioAbierto(false);
-  }
-
-  // ==========================================================
   // VALIDACIONES
   // ==========================================================
 
@@ -484,16 +419,8 @@ export default function EditarActividadScreen() {
       return 'La descripción es obligatoria.';
     }
 
-    if (!fechaPrevista.trim()) {
-      return 'La fecha prevista es obligatoria.';
-    }
-
-    if (!validarFecha(fechaPrevista.trim())) {
-      return 'La fecha debe ser válida.';
-    }
-
-    if (fechaPrevista.trim() <= fechaHoy) {
-      return 'La fecha prevista debe ser posterior al día de hoy.';
+    if (descripcion.trim().length > 500) {
+      return 'La descripción no puede superar los 500 caracteres.';
     }
 
     if (!atencionActiva) {
@@ -578,17 +505,39 @@ export default function EditarActividadScreen() {
       setGuardando(true);
       setError('');
 
+      // Se conserva el detalle original para no perder
+      // órganos ni mediciones de la ecografía.
       const detalleActualizado = {
         ...detalleOriginal,
         ...campos,
         observaciones,
       };
 
+      // Hallazgos se guarda como propiedad independiente.
+      if (tipo === 'ECOGRAFIA') {
+  // Se conservan los datos de ecografía originales.
+  // No se modifica ni se solicita editar hallazgos.
+  detalleActualizado.organos = Array.isArray(
+    detalleOriginal.organos
+  )
+    ? detalleOriginal.organos
+    : [];
+
+  detalleActualizado.mediciones_especificas = Array.isArray(
+    detalleOriginal.mediciones_especificas
+  )
+    ? detalleOriginal.mediciones_especificas
+    : [];
+
+  // Preservar los hallazgos originales sin modificarlos.
+  if (Object.prototype.hasOwnProperty.call(detalleOriginal, 'hallazgos')) {
+    detalleActualizado.hallazgos = detalleOriginal.hallazgos;
+  }
+}
+
       const datosActualizacion = {
         descripcion: descripcion.trim(),
         observaciones: descripcion.trim(),
-        fechaPrevista: fechaPrevista.trim(),
-        fecha_prevista: fechaPrevista.trim(),
         detalle: detalleActualizado,
       };
 
@@ -621,10 +570,10 @@ export default function EditarActividadScreen() {
         };
       }
 
-      console.log('RF32 - Enviando actualización:', {
+      log.debug('RF32 - Enviando actualización:', {
         actividadId,
         tipo,
-        datosActualizacion,
+        detalle: datosActualizacion.detalle,
       });
 
       const respuesta = await editarActividad(
@@ -638,14 +587,14 @@ export default function EditarActividadScreen() {
         );
       }
 
-      console.log('RF32 - Actualización completada:', respuesta);
+      log.debug('RF32 - Actualización completada:', respuesta);
 
       mostrarResultado(
         'exito',
         'Los cambios de la actividad se guardaron correctamente.'
       );
     } catch (e) {
-      console.error('RF32 - Error al guardar:', e);
+      log.error('RF32 - Error al guardar:', e);
 
       const mensajeError =
         e?.message ||
@@ -654,10 +603,7 @@ export default function EditarActividadScreen() {
 
       setError(mensajeError);
 
-      mostrarResultado(
-        'error',
-        mensajeError
-      );
+      mostrarResultado('error', mensajeError);
     } finally {
       setGuardando(false);
     }
@@ -669,16 +615,18 @@ export default function EditarActividadScreen() {
   }
 
   // ==========================================================
-  // CARGA
+  // PANTALLA DE CARGA
   // ==========================================================
 
   if (cargando) {
     return (
       <SafeAreaView style={estilos.contenedor}>
         <EncabezadoPetCare
-          titulo="PetCare"
-          onAbrirMenu={volverAlDetalle}
-          onAbrirNotificaciones={volverAlDetalle}
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+            { etiqueta: 'Editar actividad' },
+          ]}
         />
 
         <View style={estilos.cargando}>
@@ -695,9 +643,11 @@ export default function EditarActividadScreen() {
     return (
       <SafeAreaView style={estilos.contenedor}>
         <EncabezadoPetCare
-          titulo="PetCare"
-          onAbrirMenu={volverAlDetalle}
-          onAbrirNotificaciones={volverAlDetalle}
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+            { etiqueta: 'Editar actividad' },
+          ]}
         />
 
         <View style={estilos.contenido}>
@@ -705,7 +655,10 @@ export default function EditarActividadScreen() {
             <Text style={estilos.textoError}>{error}</Text>
           </View>
 
-          <Pressable style={estilos.botonGuardar} onPress={volverAlDetalle}>
+          <Pressable
+            style={estilos.botonGuardar}
+            onPress={volverAlDetalle}
+          >
             <Text style={estilos.textoGuardar}>Volver</Text>
           </Pressable>
         </View>
@@ -720,27 +673,20 @@ export default function EditarActividadScreen() {
   return (
     <SafeAreaView style={estilos.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
-        onAbrirMenu={volverAlDetalle}
-        onAbrirNotificaciones={volverAlDetalle}
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Editar actividad' },
+        ]}
       />
 
       <ScrollView
         contentContainerStyle={estilos.contenido}
         showsVerticalScrollIndicator={false}
       >
-        <View style={estilos.migas}>
-          <Text style={estilos.textoMiga}>Actividades / </Text>
-          <Text style={estilos.migaActual}>Editar actividad</Text>
-        </View>
 
         <View style={estilos.encabezado}>
-          <Pressable
-            style={estilos.botonVolver}
-            onPress={volverAlDetalle}
-          >
-            <Text style={estilos.flecha}>←</Text>
-          </Pressable>
+          <BotonVolver onPress={volverAlDetalle} />
 
           <View style={estilos.encabezadoTexto}>
             <Text style={estilos.titulo}>Editar actividad</Text>
@@ -770,34 +716,8 @@ export default function EditarActividadScreen() {
               {descripcion.length}/500 caracteres
             </Text>
 
-            <Text style={estilos.etiqueta}>Fecha prevista *</Text>
-
-            <Pressable
-              style={[
-                estilos.campoFecha,
-                guardando && estilos.campoDeshabilitado,
-              ]}
-              onPress={abrirCalendario}
-              disabled={guardando}
-              accessibilityRole="button"
-              accessibilityLabel="Abrir calendario para seleccionar fecha prevista"
-            >
-              <Text
-                style={[
-                  estilos.textoFecha,
-                  !fechaPrevista && estilos.textoFechaPlaceholder,
-                ]}
-              >
-                {validarFecha(fechaPrevista)
-                  ? formatearFechaVisible(fechaPrevista)
-                  : 'Seleccionar fecha'}
-              </Text>
-
-              <Text style={estilos.iconoCalendario}>▦</Text>
-            </Pressable>
-
             <Text style={estilos.notaFecha}>
-              Selecciona una fecha posterior a hoy.
+              La fecha y la hora se coordinan en el módulo Citas.
             </Text>
 
             <Campo
@@ -808,6 +728,8 @@ export default function EditarActividadScreen() {
               editable={!guardando}
             />
           </Seccion>
+
+          {/* MEDICACIÓN */}
 
           {tipo === 'MEDICACION' && (
             <Seccion titulo="Medicamentos registrados">
@@ -856,6 +778,8 @@ export default function EditarActividadScreen() {
             </Seccion>
           )}
 
+          {/* VACUNACIÓN */}
+
           {tipo === 'VACUNACION' && (
             <Seccion titulo="Vacunas registradas">
               {vacunas.length === 0 ? (
@@ -882,32 +806,37 @@ export default function EditarActividadScreen() {
             </Seccion>
           )}
 
-          {tipo === 'ECOGRAFIA' && (
-            <Seccion titulo="Datos de ecografía">
-              <Campo
-                etiqueta="Zona"
-                valor={campos.zona}
-                onChange={(v) => actualizarCampo('zona', v)}
-                editable={!guardando}
-              />
+          {/* ECOGRAFÍA */}
 
-              <Campo
-                etiqueta="Motivo"
-                valor={campos.motivo}
-                onChange={(v) => actualizarCampo('motivo', v)}
-                multiline
-                editable={!guardando}
-              />
+{tipo === 'ECOGRAFIA' && (
+  <Seccion titulo="Datos de ecografía">
+    <Campo
+      etiqueta="Zona"
+      valor={campos.zona}
+      onChange={(v) => actualizarCampo('zona', v)}
+      editable={!guardando}
+    />
 
-              <Campo
-                etiqueta="Indicaciones"
-                valor={campos.indicaciones}
-                onChange={(v) => actualizarCampo('indicaciones', v)}
-                multiline
-                editable={!guardando}
-              />
-            </Seccion>
-          )}
+    <Campo
+      etiqueta="Motivo"
+      valor={campos.motivo}
+      onChange={(v) => actualizarCampo('motivo', v)}
+      multiline
+      editable={!guardando}
+    />
+
+    <Campo
+      etiqueta="Indicaciones"
+      valor={campos.indicaciones}
+      onChange={(v) => actualizarCampo('indicaciones', v)}
+      multiline
+      editable={!guardando}
+    />
+  </Seccion>
+)}
+
+              
+          {/* ESTERILIZACIÓN */}
 
           {tipo === 'ESTERILIZACION' && (
             <Seccion titulo="Datos de esterilización">
@@ -929,6 +858,8 @@ export default function EditarActividadScreen() {
             </Seccion>
           )}
 
+          {/* OTRA ACTIVIDAD */}
+
           {tipo === 'OTRO' && (
             <Seccion titulo="Datos de la actividad">
               <Campo
@@ -947,6 +878,8 @@ export default function EditarActividadScreen() {
               />
             </Seccion>
           )}
+
+          {/* CONSULTA */}
 
           {tipo === 'CONSULTA' && (
             <Seccion titulo="Datos de consulta">
@@ -1014,6 +947,8 @@ export default function EditarActividadScreen() {
             </View>
           )}
 
+          {/* BOTONES */}
+
           <View style={estilos.botones}>
             <Pressable
               style={estilos.botonCancelar}
@@ -1048,169 +983,6 @@ export default function EditarActividadScreen() {
           PetCare · Seguimiento de atención veterinaria
         </Text>
       </ScrollView>
-
-      {/* ======================================================
-          MODAL DEL CALENDARIO
-      ====================================================== */}
-
-      <Modal
-        visible={calendarioAbierto}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setCalendarioAbierto(false)}
-      >
-        <View style={estilos.modalFondo}>
-          <View style={estilos.modalCalendario}>
-            <View style={estilos.modalEncabezado}>
-              <View>
-                <Text style={estilos.modalTitulo}>
-                  Seleccionar fecha
-                </Text>
-                <Text style={estilos.modalSubtitulo}>
-                  Elige una fecha posterior al día de hoy.
-                </Text>
-              </View>
-
-              <Pressable
-                style={estilos.cerrarCalendario}
-                onPress={() => setCalendarioAbierto(false)}
-              >
-                <Text style={estilos.cerrarCalendarioTexto}>×</Text>
-              </Pressable>
-            </View>
-
-            <View style={estilos.navegacionMes}>
-              <Pressable
-                style={estilos.botonMes}
-                onPress={() => cambiarMes(-1)}
-                accessibilityLabel="Mes anterior"
-              >
-                <Text style={estilos.flechaMes}>‹</Text>
-              </Pressable>
-
-              <Text style={estilos.nombreMes}>
-                {MESES[numeroMesCalendario]} {anioCalendario}
-              </Text>
-
-              <Pressable
-                style={estilos.botonMes}
-                onPress={() => cambiarMes(1)}
-                accessibilityLabel="Mes siguiente"
-              >
-                <Text style={estilos.flechaMes}>›</Text>
-              </Pressable>
-            </View>
-
-            <View style={estilos.grillaCalendario}>
-              {DIAS_SEMANA.map((dia, indice) => (
-                <View
-                  key={`semana-${indice}`}
-                  style={estilos.celdaSemana}
-                >
-                  <Text style={estilos.textoSemana}>{dia}</Text>
-                </View>
-              ))}
-            </View>
-
-            <View style={estilos.grillaCalendario}>
-              {diasCalendario.map((dia, indice) => {
-                if (dia === null) {
-                  return (
-                    <View
-                      key={`vacio-${indice}`}
-                      style={estilos.celdaDia}
-                    />
-                  );
-                }
-
-                const fechaDia = [
-                  anioCalendario,
-                  String(numeroMesCalendario + 1).padStart(2, '0'),
-                  String(dia).padStart(2, '0'),
-                ].join('-');
-
-                const seleccionado = fechaDia === fechaPrevista;
-                const esHoy = fechaDia === fechaHoy;
-                const fechaNoPermitida = fechaDia <= fechaHoy;
-
-                return (
-                  <View key={fechaDia} style={estilos.celdaDia}>
-                    <Pressable
-                      style={[
-                        estilos.botonDia,
-                        esHoy && estilos.botonDiaHoy,
-                        seleccionado && estilos.botonDiaSeleccionado,
-                        fechaNoPermitida && estilos.botonDiaDeshabilitado,
-                      ]}
-                      onPress={() => seleccionarFecha(dia)}
-                      disabled={fechaNoPermitida}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Seleccionar ${dia} de ${MESES[numeroMesCalendario]} de ${anioCalendario}`}
-                      accessibilityState={{
-                        selected: seleccionado,
-                        disabled: fechaNoPermitida,
-                      }}
-                    >
-                      <Text
-                        style={[
-                          estilos.textoDia,
-                          esHoy && estilos.textoDiaHoy,
-                          seleccionado && estilos.textoDiaSeleccionado,
-                          fechaNoPermitida && estilos.textoDiaDeshabilitado,
-                        ]}
-                      >
-                        {dia}
-                      </Text>
-                    </Pressable>
-                  </View>
-                );
-              })}
-            </View>
-
-            <View style={estilos.resumenFecha}>
-              <Text style={estilos.resumenFechaEtiqueta}>
-                Fecha seleccionada
-              </Text>
-
-              <Text style={estilos.resumenFechaValor}>
-                {validarFecha(fechaPrevista)
-                  ? formatearFechaVisible(fechaPrevista)
-                  : 'Ninguna'}
-              </Text>
-            </View>
-
-            <Pressable
-              style={estilos.botonAceptarFecha}
-              onPress={() => {
-                if (
-                  !validarFecha(fechaPrevista) ||
-                  fechaPrevista <= fechaHoy
-                ) {
-                  setCalendarioAbierto(false);
-                  setError('Selecciona una fecha posterior a hoy.');
-                  return;
-                }
-
-                setCalendarioAbierto(false);
-              }}
-            >
-              <Text style={estilos.botonAceptarFechaTexto}>
-                Confirmar fecha
-              </Text>
-            </Pressable>
-
-            <Pressable
-              style={estilos.botonCancelarFecha}
-              onPress={() => setCalendarioAbierto(false)}
-            >
-              <Text style={estilos.botonCancelarFechaTexto}>
-                Cancelar
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
 
       {/* ======================================================
           MODAL DE CONFIRMACIÓN O ERROR DEL GUARDADO
@@ -1429,6 +1201,7 @@ const estilos = StyleSheet.create({
     color: C.secundario,
     fontSize: 11,
     marginTop: 7,
+    lineHeight: 17,
   },
   contador: {
     color: C.secundario,
@@ -1477,6 +1250,7 @@ const estilos = StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 13,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   textoCancelar: {
     color: C.texto,
@@ -1484,7 +1258,7 @@ const estilos = StyleSheet.create({
     fontWeight: '800',
   },
   botonGuardar: {
-    flex: 1.4,
+    flex: 1,
     backgroundColor: C.verde,
     borderRadius: 10,
     paddingVertical: 13,

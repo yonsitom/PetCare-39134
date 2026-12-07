@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/historial/historialCambiosDAO.js');
 
 import { supabase } from "../../services/supabase";
 
@@ -16,6 +18,39 @@ const COLUMNAS_HISTORIAL = `
     entidad,
     registro_id
 `;
+
+/**
+ * Agrega a cada registro el nombre de quien hizo el cambio
+ * (usuario_nombre), buscándolo en perfiles. Antes la pantalla solo
+ * tenía el identificador (UUID) del usuario.
+ */
+async function agregarNombresUsuarios(registros = []) {
+    const ids = [
+        ...new Set(registros.map((r) => r?.usuario_id).filter(Boolean)),
+    ];
+
+    if (ids.length === 0) return registros;
+
+    const { data, error } = await supabase
+        .from("perfiles")
+        .select("perfil_id, nombre_completo, rol")
+        .in("perfil_id", ids);
+
+    if (error) {
+        log.warn("Historial: no se pudieron leer los nombres:", error.message);
+        return registros;
+    }
+
+    const nombres = new Map(
+        (data || []).map((perfil) => [perfil.perfil_id, perfil])
+    );
+
+    return registros.map((registro) => ({
+        ...registro,
+        usuario_nombre:
+            nombres.get(registro.usuario_id)?.nombre_completo || null,
+    }));
+}
 
 /**
  * Aplica los filtros compartidos por las consultas del historial.
@@ -99,7 +134,7 @@ export async function consultarHistorialCambios(filtros = {}) {
     }
 
     return {
-        registros: data || [],
+        registros: await agregarNombresUsuarios(data || []),
         total: count || 0,
         pagina,
         limite,
@@ -123,7 +158,11 @@ export async function consultarDetalleHistorial(historialCambioId) {
         );
     }
 
-    return data;
+    if (!data) return data;
+
+    const [conNombre] = await agregarNombresUsuarios([data]);
+
+    return conNombre;
 }
 
 /**

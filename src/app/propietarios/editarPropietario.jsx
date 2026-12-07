@@ -1,4 +1,5 @@
-
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/propietarios/editarPropietario.jsx');
 /**
  * ============================================================
  * PETCARE - EDITAR PROPIETARIO
@@ -6,12 +7,17 @@
  * ============================================================
  *
  * Arquitectura:
- * Vista -> DAO -> Supabase.
+ * Vista -> Controlador -> Servicio -> DAO -> Supabase.
+ *
+ * Contacto de referencia: si el propietario tiene uno, el checkbox
+ * aparece marcado y con sus datos; si no, desmarcado. Se puede
+ * agregar, modificar o quitar (desmarcar y guardar lo elimina), con
+ * las mismas validaciones del registro.
  *
  * Funcionalidades:
  * - Consultar propietario por ID.
  * - Validar datos personales y de contacto.
- * - Confirmar la actualización.
+ * - Confirmar la actualización mediante modal.
  * - Actualizar mediante el DAO.
  * - Mostrar mensajes de éxito y error.
  * - Compatible con Expo Web y dispositivos móviles.
@@ -28,7 +34,9 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -45,11 +53,18 @@ import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
 
 import {
-  consultarPropietarioPorId,
-  actualizarPropietario,
-} from '../../dao/propietario/propietarioDAO';
+  obtenerPropietario,
+  obtenerContactoPropietario,
+  actualizarPropietarioConContacto,
+  validarContactoReferencia,
+  PARENTESCOS,
+  CONTACTO_VACIO,
+} from '../../controllers/propietarios/propietarioControlador';
+import SeccionContactoReferencia from '../../components/propietarios/SeccionContactoReferencia';
 
 import { supabase } from '../../services/supabase';
+import { esCelularValido, esCorreoValido, esDniValido, filtrarCampo } from '../../utils/validacionesComunes';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // ============================================================
 // COLORES
@@ -66,6 +81,8 @@ const C = {
   error: '#C62828',
   obligatorio: '#D64545',
   blanco: '#FFFFFF',
+  verdeClaro: '#E8F5F1',
+  rojoClaro: '#FDECEC',
 };
 
 // ============================================================
@@ -102,6 +119,25 @@ export default function EditarPropietario() {
 
   const [errores, setErrores] = useState({});
 
+  // Contacto de referencia.
+  const [agregarContacto, setAgregarContacto] = useState(false);
+  const [contacto, setContacto] = useState(CONTACTO_VACIO);
+  const [contactoId, setContactoId] = useState(null);
+  const [contactoOriginal, setContactoOriginal] = useState(null);
+  const [erroresContacto, setErroresContacto] = useState({});
+  const [contactosDisponibles, setContactosDisponibles] = useState(true);
+
+  // Modales propios para que funcionen también en Expo Web.
+  const [modalConfirmacion, setModalConfirmacion] = useState(false);
+
+  const [modalResultado, setModalResultado] = useState(false);
+
+  const [resultadoGuardado, setResultadoGuardado] = useState({
+    tipo: '',
+    titulo: '',
+    mensaje: '',
+  });
+
   // ----------------------------------------------------------
   // CARGAR PERFIL DEL USUARIO
   // ----------------------------------------------------------
@@ -136,7 +172,7 @@ export default function EditarPropietario() {
         setRolUsuario(data.rol ?? '');
       }
     } catch (error) {
-      console.error(
+      log.error(
         'Error al cargar perfil del usuario:',
         error
       );
@@ -149,27 +185,59 @@ export default function EditarPropietario() {
 
   const cargarPropietario = useCallback(async () => {
     if (!propietarioId) {
-      Alert.alert(
-        'Identificador requerido',
-        'No se recibió el identificador del propietario.'
-      );
-
       setCargando(false);
+
+      setResultadoGuardado({
+        tipo: 'error',
+        titulo: 'Identificador requerido',
+        mensaje: 'No se recibió el identificador del propietario.',
+      });
+
+      setModalResultado(true);
       return;
     }
 
     try {
       setCargando(true);
 
-      const propietario = await consultarPropietarioPorId(
-        propietarioId
-      );
+      const [respuesta, respuestaContacto] = await Promise.all([
+        obtenerPropietario(propietarioId),
+        obtenerContactoPropietario(propietarioId),
+      ]);
+
+      const propietario = respuesta?.exito ? respuesta.datos : null;
 
       if (!propietario) {
         throw new Error(
-          'No se encontró la información del propietario.'
+          respuesta?.mensaje ||
+            'No se encontró la información del propietario.'
         );
       }
+
+      // Contacto: marcado y lleno si existe; desmarcado si no.
+      const actual = respuestaContacto?.exito
+        ? respuestaContacto.datos?.contacto ?? null
+        : null;
+
+      setContactosDisponibles(
+        respuestaContacto?.exito
+          ? respuestaContacto.datos?.disponible !== false
+          : true
+      );
+      setContactoOriginal(actual);
+      setContactoId(actual?.id ?? null);
+      setAgregarContacto(Boolean(actual));
+      setContacto(
+        actual
+          ? {
+              nombres_apellidos: actual.nombres_apellidos ?? '',
+              parentesco: actual.parentesco ?? '',
+              celular: actual.celular ?? '',
+              correo: actual.correo ?? '',
+            }
+          : CONTACTO_VACIO
+      );
+      setErroresContacto({});
 
       setFormulario({
         nombre: propietario.nombre ?? '',
@@ -182,17 +250,23 @@ export default function EditarPropietario() {
         direccion: propietario.direccion ?? '',
         observaciones: propietario.observaciones ?? '',
       });
+
     } catch (error) {
-      console.error(
+      log.error(
         'Error al cargar propietario:',
         error
       );
 
-      Alert.alert(
-        'Error al cargar',
-        error.message ||
-          'No fue posible cargar la información del propietario.'
-      );
+      setResultadoGuardado({
+        tipo: 'error',
+        titulo: 'Error al cargar',
+        mensaje:
+          error?.message ||
+          'No fue posible cargar la información del propietario.',
+      });
+
+      setModalResultado(true);
+
     } finally {
       setCargando(false);
     }
@@ -214,13 +288,44 @@ export default function EditarPropietario() {
   const actualizarCampo = (campo, valor) => {
     setFormulario((actual) => ({
       ...actual,
-      [campo]: valor,
+      [campo]: filtrarCampo(campo, valor),
     }));
 
     setErrores((actual) => ({
       ...actual,
       [campo]: '',
     }));
+  };
+
+  // ----------------------------------------------------------
+  // CONTACTO DE REFERENCIA
+  // ----------------------------------------------------------
+
+  // Al desmarcar se limpian los campos (al guardar se elimina el
+  // contacto). Al volver a marcar se recuperan los datos guardados.
+  const cambiarAgregarContacto = (activo) => {
+    setAgregarContacto(activo);
+    setErroresContacto({});
+    setContacto(
+      activo && contactoOriginal
+        ? {
+            nombres_apellidos: contactoOriginal.nombres_apellidos ?? '',
+            parentesco: contactoOriginal.parentesco ?? '',
+            celular: contactoOriginal.celular ?? '',
+            correo: contactoOriginal.correo ?? '',
+          }
+        : CONTACTO_VACIO
+    );
+  };
+
+  const actualizarCampoContacto = (campo, valor) => {
+    const filtrado =
+      campo === 'celular' || campo === 'correo'
+        ? filtrarCampo(campo, valor)
+        : valor;
+
+    setContacto((actual) => ({ ...actual, [campo]: filtrado }));
+    setErroresContacto((actuales) => ({ ...actuales, [campo]: '' }));
   };
 
   // ----------------------------------------------------------
@@ -244,9 +349,11 @@ export default function EditarPropietario() {
     const nombre = formulario.nombre.trim();
     const apellido = formulario.apellido.trim();
     const dni = formulario.documento_identidad.trim();
+
     const telefono = normalizarTelefono(
       formulario.telefono
     );
+
     const correo = formulario.correo.trim();
 
     if (!nombre) {
@@ -259,19 +366,21 @@ export default function EditarPropietario() {
         'Ingrese el apellido del propietario.';
     }
 
-    if (!/^\d{8}$/.test(dni)) {
+    if (!esDniValido(dni)) {
       nuevosErrores.documento_identidad =
         'El DNI debe contener exactamente 8 dígitos.';
     }
 
-    if (!/^9\d{8}$/.test(telefono)) {
+    if (!esCelularValido(telefono)) {
       nuevosErrores.telefono =
         'El teléfono debe tener 9 dígitos e iniciar con 9.';
     }
 
+    // El correo es opcional.
+    // Si se ingresa, debe tener un formato válido.
     if (
       correo &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)
+      !esCorreoValido(correo)
     ) {
       nuevosErrores.correo =
         'Ingrese un correo electrónico válido.';
@@ -279,7 +388,17 @@ export default function EditarPropietario() {
 
     setErrores(nuevosErrores);
 
-    return Object.keys(nuevosErrores).length === 0;
+    // El contacto solo se valida si el checkbox está marcado.
+    const validacionContacto = agregarContacto
+      ? validarContactoReferencia(contacto)
+      : { valido: true, errores: {} };
+
+    setErroresContacto(validacionContacto.errores);
+
+    return (
+      Object.keys(nuevosErrores).length === 0 &&
+      validacionContacto.valido
+    );
   };
 
   // ----------------------------------------------------------
@@ -298,6 +417,20 @@ export default function EditarPropietario() {
   });
 
   // ----------------------------------------------------------
+  // MOSTRAR RESULTADO
+  // ----------------------------------------------------------
+
+  const mostrarResultado = (tipo, titulo, mensaje) => {
+    setResultadoGuardado({
+      tipo,
+      titulo,
+      mensaje,
+    });
+
+    setModalResultado(true);
+  };
+
+  // ----------------------------------------------------------
   // ACTUALIZAR PROPIETARIO
   // ----------------------------------------------------------
 
@@ -307,16 +440,22 @@ export default function EditarPropietario() {
     }
 
     if (!validarFormulario()) {
-      Alert.alert(
+      setModalConfirmacion(false);
+
+      mostrarResultado(
+        'error',
         'Datos inválidos',
-        'Verifique el formato de los datos ingresados.'
+        'Verifique los campos señalados antes de guardar los cambios.'
       );
 
       return;
     }
 
     if (!propietarioId) {
-      Alert.alert(
+      setModalConfirmacion(false);
+
+      mostrarResultado(
+        'error',
         'Identificador requerido',
         'No se puede actualizar el propietario porque falta su identificador.'
       );
@@ -326,34 +465,54 @@ export default function EditarPropietario() {
 
     try {
       setGuardando(true);
+      setModalConfirmacion(false);
 
       const datosActualizados =
         obtenerDatosActualizados();
 
-      await actualizarPropietario(
+      const respuesta = await actualizarPropietarioConContacto(
         propietarioId,
-        datosActualizados
+        datosActualizados,
+        {
+          agregarContacto,
+          contacto: agregarContacto ? contacto : null,
+          contactoId,
+        }
       );
 
-      Alert.alert(
+      if (!respuesta?.exito) {
+        if (respuesta?.codigo === 'CONTACTO_NO_GUARDADO') {
+          // El propietario sí se guardó; solo falló el contacto.
+          mostrarResultado(
+            'error',
+            'Contacto no guardado',
+            respuesta.mensaje
+          );
+          return;
+        }
+
+        if (respuesta?.errores && respuesta?.codigo === 'CONTACTO_INVALIDO') {
+          setErroresContacto(respuesta.errores);
+        }
+
+        const error = new Error(respuesta?.mensaje);
+        error.code = respuesta?.codigo ?? respuesta?.error?.code;
+        throw error;
+      }
+
+      // Lo guardado pasa a ser el contacto original.
+      const guardado = respuesta.datos?.contacto ?? null;
+      setContactoOriginal(guardado);
+      setContactoId(guardado?.id ?? null);
+
+      mostrarResultado(
+        'exito',
         'Actualización exitosa',
-        'Los datos del propietario fueron actualizados correctamente.',
-        [
-          {
-            text: 'Aceptar',
-            onPress: () => {
-              router.replace({
-                pathname: '/propietarios/fichaPropietario',
-                params: {
-                  propietarioId: String(propietarioId),
-                },
-              });
-            },
-          },
-        ]
+        respuesta.mensaje
       );
+
     } catch (error) {
-      console.error(
+      log.error(
         'Error al actualizar propietario:',
         error
       );
@@ -364,10 +523,13 @@ export default function EditarPropietario() {
 
       if (error?.code === 'DUPLICADO_DNI') {
         mensaje =
-          'El propietario ya se encuentra registrado.';
+          'El propietario ya se encuentra registrado con ese DNI.';
       } else if (error?.code === 'DUPLICADO_CORREO') {
         mensaje =
           'El correo electrónico ya se encuentra registrado por otro propietario.';
+      } else if (error?.code === 'CONTACTO_INVALIDO') {
+        mensaje =
+          'Revise los datos del contacto de referencia.';
       } else if (error?.code === 'DATOS_INVALIDOS') {
         mensaje =
           'Los datos ingresados no cumplen las validaciones requeridas.';
@@ -377,9 +539,17 @@ export default function EditarPropietario() {
       ) {
         mensaje =
           'No tienes permisos para modificar este propietario. Verifica tu sesión y los permisos de acceso.';
+      } else if (error?.code === 'PROPIETARIO_NO_ENCONTRADO') {
+        mensaje =
+          'No se encontró el propietario que deseas actualizar. Comprueba que el registro siga existiendo.';
       }
 
-      Alert.alert('Error al actualizar', mensaje);
+      mostrarResultado(
+        'error',
+        'Error al actualizar',
+        mensaje
+      );
+
     } finally {
       setGuardando(false);
     }
@@ -390,60 +560,31 @@ export default function EditarPropietario() {
   // ----------------------------------------------------------
 
   const confirmarActualizacion = () => {
-    const nombre = formulario.nombre.trim();
-    const apellido = formulario.apellido.trim();
-    const dni = formulario.documento_identidad.trim();
-    const telefono = normalizarTelefono(
-      formulario.telefono
-    );
-    const correo = formulario.correo.trim();
-
-    // Validación de campos obligatorios.
-    if (!nombre || !apellido || !dni || !telefono) {
-      validarFormulario();
-
-      Alert.alert(
-        'Datos incompletos',
-        'Complete los campos obligatorios para continuar.'
-      );
-
+    if (guardando) {
       return;
     }
 
-    // Validación de formatos.
-    if (
-      !/^\d{8}$/.test(dni) ||
-      !/^9\d{8}$/.test(telefono) ||
-      (
-        correo &&
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)
-      )
-    ) {
-      validarFormulario();
-
-      Alert.alert(
+    if (!validarFormulario()) {
+      mostrarResultado(
+        'error',
         'Datos inválidos',
-        'Verifique el formato de los datos ingresados.'
+        'Verifique los campos señalados antes de continuar.'
       );
 
       return;
     }
 
-    // Confirmación antes de actualizar.
-    Alert.alert(
-      'Confirmar cambios',
-      '¿Estás seguro de que deseas guardar los cambios realizados en los datos del propietario?',
-      [
-        {
-          text: 'Cancelar',
-          style: 'cancel',
-        },
-        {
-          text: 'Guardar',
-          onPress: guardarCambios,
-        },
-      ]
-    );
+    if (!propietarioId) {
+      mostrarResultado(
+        'error',
+        'Identificador requerido',
+        'No se recibió el identificador del propietario.'
+      );
+
+      return;
+    }
+
+    setModalConfirmacion(true);
   };
 
   // ----------------------------------------------------------
@@ -451,7 +592,28 @@ export default function EditarPropietario() {
   // ----------------------------------------------------------
 
   const volver = () => {
+    if (guardando) {
+      return;
+    }
+
     router.back();
+  };
+
+  // ----------------------------------------------------------
+  // ACEPTAR RESULTADO
+  // ----------------------------------------------------------
+
+  const aceptarResultado = () => {
+    setModalResultado(false);
+
+    if (resultadoGuardado.tipo === 'exito') {
+      router.replace({
+        pathname: '/propietarios/fichaPropietario',
+        params: {
+          propietarioId: String(propietarioId),
+        },
+      });
+    }
   };
 
   // ----------------------------------------------------------
@@ -526,6 +688,11 @@ export default function EditarPropietario() {
         />
 
         <EncabezadoPetCare
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Propietarios', ruta: '/propietarios' },
+            { etiqueta: 'Editar propietario' },
+          ]}
           onAbrirMenu={() => setMenuAbierto(true)}
           onAbrirNotificaciones={() =>
             Alert.alert(
@@ -552,6 +719,34 @@ export default function EditarPropietario() {
           nombreUsuario={nombreUsuario}
           rolUsuario={rolUsuario}
         />
+
+        <Modal
+          visible={modalResultado}
+          transparent
+          animationType="fade"
+          onRequestClose={aceptarResultado}
+        >
+          <View style={styles.fondoModal}>
+            <View style={styles.modal}>
+              <Text style={styles.tituloModal}>
+                {resultadoGuardado.titulo}
+              </Text>
+
+              <Text style={styles.mensajeModal}>
+                {resultadoGuardado.mensaje}
+              </Text>
+
+              <TouchableOpacity
+                style={styles.botonModalAceptar}
+                onPress={aceptarResultado}
+              >
+                <Text style={styles.textoBotonModal}>
+                  Aceptar
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       </SafeAreaView>
     );
   }
@@ -568,6 +763,11 @@ export default function EditarPropietario() {
       />
 
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Propietarios', ruta: '/propietarios' },
+          { etiqueta: 'Editar propietario' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -591,23 +791,12 @@ export default function EditarPropietario() {
         >
           {/* MIGAS DE PAN */}
 
-          <View style={styles.migas}>
-            <Text style={styles.textoMiga}>
-              Propietarios
-            </Text>
 
-            <Text style={styles.separadorMiga}>
-              {' / '}
-            </Text>
-
-            <Text style={styles.textoMigaActivo}>
-              Editar propietario
-            </Text>
-          </View>
-
-          {/* TÍTULO */}
+          {/* TÍTULO CON FLECHA DE REGRESO */}
 
           <View style={styles.filaTitulo}>
+            <BotonVolver onPress={volver} disabled={guardando} />
+
             <View style={styles.bloqueTitulo}>
               <Text style={styles.titulo}>
                 Editar propietario
@@ -618,16 +807,6 @@ export default function EditarPropietario() {
                 del propietario.
               </Text>
             </View>
-
-            <TouchableOpacity
-              style={styles.botonVolver}
-              onPress={volver}
-              disabled={guardando}
-            >
-              <Text style={styles.textoBotonVolver}>
-                Volver
-              </Text>
-            </TouchableOpacity>
           </View>
 
           {/* FORMULARIO */}
@@ -707,6 +886,34 @@ export default function EditarPropietario() {
               maxLength: 1000,
             })}
 
+            <View style={styles.separadorFormulario} />
+
+            {/* CONTACTO DE REFERENCIA */}
+            <SeccionContactoReferencia
+              activo={agregarContacto}
+              onCambiarActivo={cambiarAgregarContacto}
+              contacto={contacto}
+              onCambiarCampo={actualizarCampoContacto}
+              errores={erroresContacto}
+              parentescos={PARENTESCOS}
+              deshabilitado={guardando || !contactosDisponibles}
+              textoCheckbox={
+                contactoOriginal
+                  ? 'Contacto de referencia (desmarca y guarda para quitarlo)'
+                  : '¿Desea agregar un contacto de referencia?'
+              }
+            />
+
+            {!contactosDisponibles ? (
+              <Text style={styles.descripcionSeccion}>
+                El contacto de referencia aún no está configurado en la base de datos.
+              </Text>
+            ) : contactoOriginal && !agregarContacto ? (
+              <Text style={styles.avisoQuitar}>
+                Al guardar se eliminará el contacto de referencia.
+              </Text>
+            ) : null}
+
             {/* BOTONES */}
 
             <View style={styles.contenedorBotones}>
@@ -727,6 +934,7 @@ export default function EditarPropietario() {
                 ]}
                 onPress={confirmarActualizacion}
                 disabled={guardando}
+                activeOpacity={0.8}
               >
                 {guardando ? (
                   <ActivityIndicator
@@ -752,6 +960,118 @@ export default function EditarPropietario() {
         nombreUsuario={nombreUsuario}
         rolUsuario={rolUsuario}
       />
+
+      {/* =====================================================
+          MODAL DE CONFIRMACIÓN
+      ===================================================== */}
+
+      <Modal
+        visible={modalConfirmacion}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (!guardando) {
+            setModalConfirmacion(false);
+          }
+        }}
+      >
+        <View style={styles.fondoModal}>
+          <View style={styles.modal}>
+            <View style={styles.iconoPregunta}>
+              <Text style={styles.textoIconoPregunta}>
+                ?
+              </Text>
+            </View>
+
+            <Text style={styles.tituloModal}>
+              Confirmar cambios
+            </Text>
+
+            <Text style={styles.mensajeModal}>
+              ¿Estás seguro de que deseas guardar los cambios
+              realizados en los datos del propietario?
+            </Text>
+
+            <View style={styles.filaBotonesModal}>
+              <TouchableOpacity
+                style={styles.botonModalCancelar}
+                onPress={() => setModalConfirmacion(false)}
+                disabled={guardando}
+              >
+                <Text style={styles.textoCancelarModal}>
+                  Cancelar
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.botonModalAceptar}
+                onPress={guardarCambios}
+                disabled={guardando}
+              >
+                {guardando ? (
+                  <ActivityIndicator color={C.blanco} />
+                ) : (
+                  <Text style={styles.textoBotonModal}>
+                    Guardar
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* =====================================================
+          MODAL DE RESULTADO
+      ===================================================== */}
+
+      <Modal
+        visible={modalResultado}
+        transparent
+        animationType="fade"
+        onRequestClose={aceptarResultado}
+      >
+        <View style={styles.fondoModal}>
+          <View style={styles.modal}>
+            <View
+              style={[
+                styles.iconoResultado,
+                resultadoGuardado.tipo === 'exito'
+                  ? styles.iconoResultadoExito
+                  : styles.iconoResultadoError,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.textoIconoResultado,
+                  resultadoGuardado.tipo === 'exito'
+                    ? styles.textoIconoExito
+                    : styles.textoIconoError,
+                ]}
+              >
+                {resultadoGuardado.tipo === 'exito' ? '✓' : '!'}
+              </Text>
+            </View>
+
+            <Text style={styles.tituloModal}>
+              {resultadoGuardado.titulo}
+            </Text>
+
+            <Text style={styles.mensajeModal}>
+              {resultadoGuardado.mensaje}
+            </Text>
+
+            <TouchableOpacity
+              style={styles.botonModalAceptar}
+              onPress={aceptarResultado}
+            >
+              <Text style={styles.textoBotonModal}>
+                Aceptar
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -817,16 +1137,32 @@ const styles = StyleSheet.create({
 
   filaTitulo: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 12,
+    gap: 13,
     marginBottom: 22,
+  },
+
+  botonFlecha: {
+    width: 42,
+    height: 42,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: C.borde,
+    backgroundColor: C.blanco,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  textoFlecha: {
+    fontSize: 25,
+    lineHeight: 29,
+    fontWeight: '500',
+    color: C.primario,
   },
 
   bloqueTitulo: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
   },
 
   titulo: {
@@ -840,21 +1176,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: C.textoSecundario,
     lineHeight: 21,
-  },
-
-  botonVolver: {
-    borderWidth: 1,
-    borderColor: C.borde,
-    borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 18,
-    backgroundColor: C.blanco,
-  },
-
-  textoBotonVolver: {
-    color: C.texto,
-    fontSize: 14,
-    fontWeight: '600',
   },
 
   contenedorFormulario: {
@@ -873,6 +1194,13 @@ const styles = StyleSheet.create({
     color: C.texto,
     fontWeight: '700',
     marginBottom: 8,
+  },
+
+  avisoQuitar: {
+    color: C.error,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 6,
   },
 
   descripcionSeccion: {
@@ -941,7 +1269,7 @@ const styles = StyleSheet.create({
   },
 
   botonCancelar: {
-    minWidth: 120,
+    minWidth: 140,
     minHeight: 45,
     justifyContent: 'center',
     alignItems: 'center',
@@ -980,5 +1308,129 @@ const styles = StyleSheet.create({
 
   espacioFinal: {
     height: 25,
+  },
+
+  // ----------------------------------------------------------
+  // MODALES
+  // ----------------------------------------------------------
+
+  fondoModal: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.42)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+
+  modal: {
+    width: '100%',
+    maxWidth: 430,
+    backgroundColor: C.blanco,
+    borderRadius: 14,
+    padding: 25,
+    alignItems: 'center',
+    elevation: 8,
+  },
+
+  iconoPregunta: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: C.verdeClaro,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 15,
+  },
+
+  textoIconoPregunta: {
+    fontSize: 28,
+    fontWeight: '700',
+    color: C.primario,
+  },
+
+  iconoResultado: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 15,
+  },
+
+  iconoResultadoExito: {
+    backgroundColor: C.verdeClaro,
+  },
+
+  iconoResultadoError: {
+    backgroundColor: C.rojoClaro,
+  },
+
+  textoIconoResultado: {
+    fontSize: 29,
+    fontWeight: '700',
+  },
+
+  textoIconoExito: {
+    color: C.primario,
+  },
+
+  textoIconoError: {
+    color: C.error,
+  },
+
+  tituloModal: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: C.texto,
+    textAlign: 'center',
+    marginBottom: 10,
+  },
+
+  mensajeModal: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: C.textoSecundario,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+
+  filaBotonesModal: {
+    width: '100%',
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 5,
+  },
+
+  botonModalCancelar: {
+    flex: 1,
+    minHeight: 45,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: C.borde,
+    backgroundColor: C.blanco,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  textoCancelarModal: {
+    color: C.texto,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+
+  botonModalAceptar: {
+    minWidth: 120,
+    minHeight: 45,
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    backgroundColor: C.primario,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  textoBotonModal: {
+    color: C.blanco,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });
