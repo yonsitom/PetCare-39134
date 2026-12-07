@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/administracion/gestionUsuario.jsx');
 
 import React, {
   useCallback,
@@ -29,6 +31,7 @@ import {
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
 import TarjetaUsuario from '../../components/administracion/TarjetaUsuario';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -160,30 +163,30 @@ export default function GestionUsuario() {
         // Normaliza los datos antes de actualizar la pantalla.
         const usuariosNormalizados = normalizarUsuarios(datos);
 
-        console.log('========== VISTA GESTIÓN DE USUARIOS ==========');
-        console.log('Tipo de respuesta:', Array.isArray(datos) ? 'Array' : typeof datos);
-        console.log('Cantidad recibida:', usuariosNormalizados.length);
-        console.log(
+        log.debug('========== VISTA GESTIÓN DE USUARIOS ==========');
+        log.debug('Tipo de respuesta:', Array.isArray(datos) ? 'Array' : typeof datos);
+        log.debug('Cantidad recibida:', usuariosNormalizados.length);
+        log.debug(
           'Estados normalizados:',
           usuariosNormalizados.map((usuario) => usuario.estado_cuenta)
         );
-        console.log(
+        log.debug(
           'Activos:',
           usuariosNormalizados.filter(
             (usuario) => usuario.estado_cuenta === 'Activo'
           ).length
         );
-        console.log(
+        log.debug(
           'Inactivos:',
           usuariosNormalizados.filter(
             (usuario) => usuario.estado_cuenta === 'Inactivo'
           ).length
         );
-        console.log('===============================================');
+        log.debug('===============================================');
 
         setUsuarios(usuariosNormalizados);
       } catch (e) {
-        console.error('Error al cargar usuarios:', e);
+        log.error('Error al cargar usuarios:', e);
 
         setError(
           e?.message ||
@@ -306,6 +309,11 @@ export default function GestionUsuario() {
       />
 
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Gestión de usuarios' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -327,46 +335,12 @@ export default function GestionUsuario() {
           />
         }
       >
-        {/* Ruta de navegación */}
-        <View style={styles.ruta}>
-          <TouchableOpacity
-            onPress={() => router.replace('/inicio')}
-          >
-            <Text style={styles.enlaceRuta}>
-              Inicio
-            </Text>
-          </TouchableOpacity>
-
-          <Text style={styles.separador}> / </Text>
-
-          <TouchableOpacity
-            onPress={volverAdministracion}
-          >
-            <Text style={styles.enlaceRuta}>
-              Administración
-            </Text>
-          </TouchableOpacity>
-
-          <Text style={styles.separador}> / </Text>
-
-          <Text style={styles.rutaActual}>
-            Gestión de usuarios
-          </Text>
-        </View>
 
         {/* Encabezado */}
         <View style={styles.encabezado}>
           <View style={styles.tituloContenedor}>
             <View style={styles.filaTitulo}>
-              <TouchableOpacity
-                style={styles.botonVolver}
-                onPress={volverAdministracion}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Volver a Administración"
-              >
-                <Text style={styles.iconoVolver}>‹</Text>
-              </TouchableOpacity>
+              <BotonVolver onPress={volverAdministracion} />
 
               <Text style={styles.titulo}>
                 Gestión de usuarios
@@ -392,26 +366,6 @@ export default function GestionUsuario() {
           </TouchableOpacity>
         </View>
 
-        {/* Resumen de usuarios */}
-        <View style={styles.resumen}>
-          <View style={styles.resumenIcono}>
-            <Text style={styles.resumenEmoji}>👥</Text>
-          </View>
-
-          <View style={styles.resumenTexto}>
-            <Text style={styles.resumenTitulo}>
-              Personal registrado
-            </Text>
-
-            <Text style={styles.resumenDescripcion}>
-              Consulta las cuentas y su estado actual.
-            </Text>
-          </View>
-
-          <Text style={styles.totalUsuarios}>
-            {cargando ? '…' : conteos.Todos}
-          </Text>
-        </View>
 
         {/* Búsqueda */}
         <View style={styles.busqueda}>

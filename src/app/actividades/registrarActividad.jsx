@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/actividades/registrarActividad.jsx');
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,7 +23,9 @@ import {
 } from '../../services/atencion/actividadesServicio';
 
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
+import { useFlujoEvolucion } from '../../components/evoluciones/FlujoEvolucion';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   fondo: '#F4F8F7',
@@ -228,19 +232,6 @@ function formatearFechaVisible(valor) {
   return `${dia}/${mes}/${anio}`;
 }
 
-function obtenerDiasCalendario(fecha) {
-  const anio = fecha.getFullYear();
-  const mes = fecha.getMonth();
-  const primerDia = new Date(anio, mes, 1);
-  const cantidadDias = new Date(anio, mes + 1, 0).getDate();
-  const desplazamiento = (primerDia.getDay() + 6) % 7;
-
-  return [
-    ...Array(desplazamiento).fill(null),
-    ...Array.from({ length: cantidadDias }, (_, indice) => indice + 1),
-  ];
-}
-
 function claveNombre(valor) {
   return normalizar(valor);
 }
@@ -262,9 +253,6 @@ export default function RegistrarActividadScreen() {
   const [tipoSeleccionado, setTipoSeleccionado] = useState(null);
 
   const [modoProgramacion, setModoProgramacion] = useState('HOY');
-  const [fechaPrevista, setFechaPrevista] = useState(fechaActualISO());
-  const [mesCalendario, setMesCalendario] = useState(new Date());
-  const [calendarioAbierto, setCalendarioAbierto] = useState(false);
 
   const [observaciones, setObservaciones] = useState('');
   const [detalle, setDetalle] = useState({});
@@ -288,12 +276,24 @@ export default function RegistrarActividadScreen() {
 
   const [cargando, setCargando] = useState(true);
   const [guardando, setGuardando] = useState(false);
+  // Bloqueo inmediato del botón Guardar (el estado tarda un render).
+  const guardandoRef = useRef(false);
   const [menuAbierto, setMenuAbierto] = useState(false);
 
   const [nombreUsuario, setNombreUsuario] = useState('');
   const [rolUsuario, setRolUsuario] = useState('');
 
   const [confirmacionVisible, setConfirmacionVisible] = useState(false);
+
+  // Evolución de las actividades "Hoy". Si se cancela, la
+  // actividad queda Pendiente y se informa.
+  const [evolucionCancelada, setEvolucionCancelada] = useState(false);
+  const { abrir: abrirEvolucion, elemento: flujoEvolucion } = useFlujoEvolucion({
+    onCancelada: () => {
+      setEvolucionCancelada(true);
+      setConfirmacionVisible(true);
+    },
+  });
 
   const claveSeleccionada = tipoSeleccionado
     ? claveTipo(tipoSeleccionado)
@@ -318,10 +318,6 @@ export default function RegistrarActividadScreen() {
       descripcion: 'Actividad de atención veterinaria.',
     };
 
-  const diasCalendario = obtenerDiasCalendario(mesCalendario);
-  const anioCalendario = mesCalendario.getFullYear();
-  const numeroMesCalendario = mesCalendario.getMonth();
-  const fechaHoy = fechaActualISO();
 
   /* ==========================================================
      CARGAR USUARIO Y TIPOS DE ACTIVIDAD
@@ -370,7 +366,7 @@ export default function RegistrarActividadScreen() {
 
         if (activo) setTipos(disponibles);
       } catch (error) {
-        console.error('Error cargando tipos de actividad:', error);
+        log.error('Error cargando tipos de actividad:', error);
 
         if (activo) {
           Alert.alert(
@@ -427,7 +423,7 @@ export default function RegistrarActividadScreen() {
           setCatalogoMedicamentos([]);
         }
       } catch (error) {
-        console.error('Error cargando catálogo:', error);
+        log.error('Error cargando catálogo:', error);
 
         if (activo) {
           setErrorCatalogo(
@@ -616,88 +612,14 @@ export default function RegistrarActividadScreen() {
   }
 
   /* ==========================================================
-     CALENDARIO
+     CUÁNDO SE REALIZARÁ (solo una opción, sin fecha)
      ========================================================== */
 
+  // "Para otra fecha" es solo una marca: la fecha y la hora se
+  // coordinan después en el módulo Citas.
   function seleccionarModoProgramacion(modo) {
     if (guardando) return;
-
-    if (modo === 'HOY') {
-      setModoProgramacion('HOY');
-      setFechaPrevista(fechaActualISO());
-      setCalendarioAbierto(false);
-      return;
-    }
-
-    if (modoProgramacion === 'FUTURA') {
-      abrirCalendario();
-      return;
-    }
-
-    setModoProgramacion('FUTURA');
-
-    const fechaMinima = obtenerDiaSiguienteISO(fechaActualISO());
-    setFechaPrevista(fechaMinima);
-
-    const [anio, mes] = fechaMinima.split('-').map(Number);
-    setMesCalendario(new Date(anio, mes - 1, 1));
-    setCalendarioAbierto(true);
-  }
-
-  function abrirCalendario() {
-    if (modoProgramacion !== 'FUTURA' || guardando) return;
-
-    let fechaBase = new Date();
-
-    if (fechaValida(fechaPrevista) && fechaPrevista > fechaHoy) {
-      const [anio, mes, dia] = fechaPrevista.split('-').map(Number);
-      fechaBase = new Date(anio, mes - 1, dia);
-    } else {
-      const fechaMinima = obtenerDiaSiguienteISO(fechaHoy);
-      const [anio, mes, dia] = fechaMinima.split('-').map(Number);
-      fechaBase = new Date(anio, mes - 1, dia);
-      setFechaPrevista(fechaMinima);
-    }
-
-    setMesCalendario(
-      new Date(fechaBase.getFullYear(), fechaBase.getMonth(), 1)
-    );
-
-    setCalendarioAbierto(true);
-  }
-
-  function cambiarMes(diferencia) {
-    setMesCalendario((actual) => {
-      const siguiente = new Date(
-        actual.getFullYear(),
-        actual.getMonth() + diferencia,
-        1
-      );
-
-      const primerMesPermitido = new Date(
-        Number(fechaHoy.slice(0, 4)),
-        Number(fechaHoy.slice(5, 7)) - 1,
-        1
-      );
-
-      if (siguiente < primerMesPermitido) return actual;
-      return siguiente;
-    });
-  }
-
-  function seleccionarFecha(dia) {
-    if (!dia || modoProgramacion !== 'FUTURA') return;
-
-    const fechaSeleccionada = [
-      anioCalendario,
-      String(numeroMesCalendario + 1).padStart(2, '0'),
-      String(dia).padStart(2, '0'),
-    ].join('-');
-
-    if (fechaSeleccionada <= fechaHoy) return;
-
-    setFechaPrevista(fechaSeleccionada);
-    setCalendarioAbierto(false);
+    setModoProgramacion(modo === 'FUTURA' ? 'FUTURA' : 'HOY');
   }
 
   /* ==========================================================
@@ -821,7 +743,7 @@ export default function RegistrarActividadScreen() {
      ========================================================== */
 
   async function guardarActividad() {
-    if (guardando) return;
+    if (guardando || guardandoRef.current) return;
 
     if (!atencionId || !/^\d+$/.test(atencionId)) {
       Alert.alert(
@@ -833,30 +755,6 @@ export default function RegistrarActividadScreen() {
 
     if (!tipoSeleccionado) {
       Alert.alert('Campo requerido', 'Selecciona un tipo de actividad.');
-      return;
-    }
-
-    if (!fechaValida(fechaPrevista)) {
-      Alert.alert(
-        'Fecha no válida',
-        'Selecciona una fecha válida en el calendario.'
-      );
-      return;
-    }
-
-    if (modoProgramacion === 'HOY' && fechaPrevista !== fechaHoy) {
-      Alert.alert(
-        'Fecha no válida',
-        'La opción Realizar hoy debe conservar la fecha actual.'
-      );
-      return;
-    }
-
-    if (modoProgramacion === 'FUTURA' && fechaPrevista <= fechaHoy) {
-      Alert.alert(
-        'Fecha no válida',
-        'Solo puedes programar actividades para fechas posteriores a hoy.'
-      );
       return;
     }
 
@@ -976,7 +874,6 @@ export default function RegistrarActividadScreen() {
       tipo_id: tipoId,
       tipo: tipoSeleccionado.nombre,
       tipo_codigo: tipoSeleccionado.codigo,
-      fecha_prevista: fechaPrevista.trim(),
       modo_programacion: modoProgramacion,
       observaciones: observaciones.trim(),
       detalle: detalleLimpio,
@@ -994,12 +891,16 @@ export default function RegistrarActividadScreen() {
     }
 
     if (esVacunacion) {
+      // La dosis de la vacuna es la que figura en el catálogo
+      // (debajo del nombre); no se pide escribirla otra vez.
       datosRegistro.vacunas = vacunasSeleccionadas.map((vacuna) => ({
         medicamento_id: vacuna.medicamento_id,
+        dosis: String(vacuna.concentracion || '').trim() || 'Dosis única',
         via_administracion: vacuna.via_administracion.trim(),
       }));
     }
 
+    guardandoRef.current = true;
     setGuardando(true);
 
     try {
@@ -1011,15 +912,27 @@ export default function RegistrarActividadScreen() {
         );
       }
 
+      // "Hoy": antes de quedar realizada se registra la evolución.
+      if (resultado.requiere_evolucion && resultado.actividad_id_registrada) {
+        abrirEvolucion({
+          actividadIds: [resultado.actividad_id_registrada],
+          atencionId: Number(atencionId),
+          descripcion: tipoSeleccionado?.nombre,
+        });
+        return;
+      }
+
+      setEvolucionCancelada(false);
       setConfirmacionVisible(true);
     } catch (error) {
-      console.error('Error registrando actividad:', error);
+      log.error('Error registrando actividad:', error);
 
       Alert.alert(
         'No se pudo registrar',
         error?.message || 'Ocurrió un error al registrar la actividad.'
       );
     } finally {
+      guardandoRef.current = false;
       setGuardando(false);
     }
   }
@@ -1036,7 +949,7 @@ export default function RegistrarActividadScreen() {
       setMenuAbierto(false);
       router.replace('/');
     } catch (error) {
-      console.error('Error cerrando sesión:', error);
+      log.error('Error cerrando sesión:', error);
       Alert.alert('Error', 'No se pudo cerrar la sesión.');
     }
   }
@@ -1048,7 +961,12 @@ export default function RegistrarActividadScreen() {
   return (
     <SafeAreaView style={s.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Detalle de atención', ruta: '/atenciones/detalleAtencion', params: { atencion_id: atencionId } },
+          { etiqueta: 'Registrar actividad' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -1063,24 +981,9 @@ export default function RegistrarActividadScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.migas}>
-          <Pressable onPress={volverDetalle} disabled={guardando}>
-            <Text style={s.migaEnlace}>Atenciones</Text>
-          </Pressable>
-          <Text style={s.migaSeparador}> / </Text>
-          <Text style={s.migaActual}>Registrar actividad</Text>
-        </View>
 
         <View style={s.encabezadoPagina}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Volver al detalle de atención"
-            style={s.botonVolver}
-            onPress={volverDetalle}
-            disabled={guardando}
-          >
-            <Text style={s.flechaVolver}>‹</Text>
-          </Pressable>
+          <BotonVolver onPress={volverDetalle} disabled={guardando} />
 
           <View style={s.encabezadoTexto}>
             <Text style={s.titulo}>Actividades de la atención</Text>
@@ -1207,29 +1110,12 @@ export default function RegistrarActividadScreen() {
 
           {tipoSeleccionado && (
             <>
-              <View style={s.seccion}>
-                <View style={s.seccionIcono}>
-                  <Text style={s.seccionIconoTexto}>✎</Text>
-                </View>
-
-                <View style={s.seccionContenido}>
-                  <Text style={s.seccionTitulo}>
-                    Datos de {esOtro ? 'Otros' : tipoSeleccionado.nombre}
-                  </Text>
-                  <Text style={s.ayuda}>
-                    {esOtro
-                      ? 'Describe la actividad y el motivo por el que se realizará.'
-                      : 'Completa los campos específicos de este procedimiento.'}
-                  </Text>
-                </View>
-              </View>
-
               {/* MEDICACIÓN */}
               {esMedicacion && (
                 <>
                   <Text style={s.etiqueta}>Medicamentos del catálogo *</Text>
                   <Text style={s.ayudaCatalogo}>
-                    Selecciona uno o varios medicamentos registrados en Supabase.
+                    Puedes agregar uno o varios.
                   </Text>
 
                   {cargandoCatalogo ? (
@@ -1763,72 +1649,39 @@ export default function RegistrarActividadScreen() {
           {/* PROGRAMAR FECHA */}
           <View style={s.separador} />
 
-          <View style={s.seccionGeneral}>
-            <Text style={s.seccionGeneralTitulo}>Programar fecha</Text>
+          {/* Cuándo: solo una opción. La fecha se coordina en Citas. */}
+          <Text style={s.etiqueta}>¿Cuándo se realizará? *</Text>
+
+          <View style={s.chipsProgramacion}>
+            {[
+              ['HOY', 'Hoy'],
+              ['FUTURA', 'Para otra fecha'],
+            ].map(([valor, texto]) => {
+              const activo = modoProgramacion === valor;
+
+              return (
+                <Pressable
+                  key={valor}
+                  style={[s.chipProgramacion, activo && s.chipProgramacionActivo]}
+                  onPress={() => seleccionarModoProgramacion(valor)}
+                  disabled={guardando}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: activo }}
+                >
+                  <Text style={[s.chipProgramacionTexto, activo && s.chipProgramacionTextoActivo]}>
+                    {activo ? '● ' : '○ '}
+                    {texto}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {modoProgramacion === 'FUTURA' && (
             <Text style={s.ayuda}>
-              Define cuándo se realizará la actividad.
+              La fecha y la hora se coordinan en el módulo Citas.
             </Text>
-          </View>
-
-          <Text style={s.etiqueta}>
-            ¿Cuándo se realizará la actividad? *
-          </Text>
-
-          <View style={s.opcionesProgramacion}>
-            <Pressable
-              style={[
-                s.opcionProgramacion,
-                modoProgramacion === 'HOY' && s.opcionProgramacionActiva,
-              ]}
-              onPress={() => seleccionarModoProgramacion('HOY')}
-              disabled={guardando}
-              accessibilityRole="button"
-              accessibilityState={{ selected: modoProgramacion === 'HOY' }}
-            >
-              <Text style={s.opcionProgramacionIcono}>✓</Text>
-              <View style={s.opcionProgramacionContenido}>
-                <Text
-                  style={[
-                    s.opcionProgramacionTitulo,
-                    modoProgramacion === 'HOY' &&
-                      s.opcionProgramacionTituloActiva,
-                  ]}
-                >
-                  Realizar hoy
-                </Text>
-                <Text style={s.opcionProgramacionAyuda}>
-                  Fecha actual fija
-                </Text>
-              </View>
-            </Pressable>
-
-            <Pressable
-              style={[
-                s.opcionProgramacion,
-                modoProgramacion === 'FUTURA' && s.opcionProgramacionActiva,
-              ]}
-              onPress={() => seleccionarModoProgramacion('FUTURA')}
-              disabled={guardando}
-              accessibilityRole="button"
-              accessibilityState={{ selected: modoProgramacion === 'FUTURA' }}
-            >
-              <Text style={s.opcionProgramacionIcono}>📅</Text>
-              <View style={s.opcionProgramacionContenido}>
-                <Text
-                  style={[
-                    s.opcionProgramacionTitulo,
-                    modoProgramacion === 'FUTURA' &&
-                      s.opcionProgramacionTituloActiva,
-                  ]}
-                >
-                  Programar para otra fecha
-                </Text>
-                <Text style={s.opcionProgramacionAyuda}>
-                  Elegir un día posterior
-                </Text>
-              </View>
-            </Pressable>
-          </View>
+          )}
 
           {/* BOTONES */}
           <Pressable
@@ -1863,142 +1716,6 @@ export default function RegistrarActividadScreen() {
         </Text>
       </ScrollView>
 
-      {/* MODAL DEL CALENDARIO */}
-      <Modal
-        visible={calendarioAbierto}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setCalendarioAbierto(false)}
-      >
-        <View style={s.modalFondo}>
-          <View style={s.modalCalendario}>
-            <View style={s.modalEncabezado}>
-              <View>
-                <Text style={s.modalTitulo}>Seleccionar fecha</Text>
-                <Text style={s.modalSubtitulo}>
-                  Elige el día previsto para la actividad.
-                </Text>
-              </View>
-
-              <Pressable
-                style={s.cerrarCalendario}
-                onPress={() => setCalendarioAbierto(false)}
-              >
-                <Text style={s.cerrarCalendarioTexto}>×</Text>
-              </Pressable>
-            </View>
-
-            <View style={s.navegacionMes}>
-              <Pressable
-                style={s.botonMes}
-                onPress={() => cambiarMes(-1)}
-                accessibilityLabel="Mes anterior"
-              >
-                <Text style={s.flechaMes}>‹</Text>
-              </Pressable>
-
-              <Text style={s.nombreMes}>
-                {MESES[numeroMesCalendario]} {anioCalendario}
-              </Text>
-
-              <Pressable
-                style={s.botonMes}
-                onPress={() => cambiarMes(1)}
-                accessibilityLabel="Mes siguiente"
-              >
-                <Text style={s.flechaMes}>›</Text>
-              </Pressable>
-            </View>
-
-            <View style={s.grillaCalendario}>
-              {DIAS_SEMANA.map((dia, indice) => (
-                <View key={`semana-${indice}`} style={s.celdaSemana}>
-                  <Text style={s.textoSemana}>{dia}</Text>
-                </View>
-              ))}
-            </View>
-
-            <View style={s.grillaCalendario}>
-              {diasCalendario.map((dia, indice) => {
-                if (dia === null) {
-                  return (
-                    <View key={`vacio-${indice}`} style={s.celdaDia} />
-                  );
-                }
-
-                const fechaDia = [
-                  anioCalendario,
-                  String(numeroMesCalendario + 1).padStart(2, '0'),
-                  String(dia).padStart(2, '0'),
-                ].join('-');
-
-                const seleccionado = fechaDia === fechaPrevista;
-                const esHoy = fechaDia === fechaHoy;
-                const fechaNoPermitida = fechaDia <= fechaHoy;
-
-                return (
-                  <View key={fechaDia} style={s.celdaDia}>
-                    <Pressable
-                      style={[
-                        s.botonDia,
-                        esHoy && s.botonDiaHoy,
-                        seleccionado && s.botonDiaSeleccionado,
-                        fechaNoPermitida && s.botonDiaDeshabilitado,
-                      ]}
-                      onPress={() => seleccionarFecha(dia)}
-                      disabled={fechaNoPermitida}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Seleccionar ${dia} de ${MESES[numeroMesCalendario]} de ${anioCalendario}`}
-                      accessibilityState={{
-                        selected: seleccionado,
-                        disabled: fechaNoPermitida,
-                      }}
-                    >
-                      <Text
-                        style={[
-                          s.textoDia,
-                          esHoy && s.textoDiaHoy,
-                          seleccionado && s.textoDiaSeleccionado,
-                          fechaNoPermitida && s.textoDiaDeshabilitado,
-                        ]}
-                      >
-                        {dia}
-                      </Text>
-                    </Pressable>
-                  </View>
-                );
-              })}
-            </View>
-
-            <View style={s.resumenFecha}>
-              <Text style={s.resumenFechaEtiqueta}>
-                Fecha seleccionada
-              </Text>
-              <Text style={s.resumenFechaValor}>
-                {fechaPrevista
-                  ? formatearFechaVisible(fechaPrevista)
-                  : 'Ninguna'}
-              </Text>
-            </View>
-
-            <Pressable
-              style={s.botonAceptarFecha}
-              onPress={() => setCalendarioAbierto(false)}
-            >
-              <Text style={s.botonAceptarFechaTexto}>Confirmar fecha</Text>
-            </Pressable>
-
-            <Pressable
-              style={s.botonCancelarFecha}
-              onPress={() => setCalendarioAbierto(false)}
-            >
-              <Text style={s.botonCancelarFechaTexto}>Cancelar</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-
       {/* MODAL DE CONFIRMACIÓN */}
       <Modal
         visible={confirmacionVisible}
@@ -2018,8 +1735,28 @@ export default function RegistrarActividadScreen() {
             </Text>
 
             <Text style={s.confirmacionMensaje}>
-              La actividad se registró correctamente en la atención.
+              {evolucionCancelada
+                ? 'La actividad quedó Pendiente porque no se registró la evolución. Podrás marcarla como realizada desde Citas o Inicio.'
+                : modoProgramacion === 'HOY'
+                ? 'La actividad se registró (realizada hoy).'
+                : 'La actividad quedó Pendiente. Programa su cita en el módulo Citas; allí se confirmará si se realizó o no.'}
             </Text>
+
+            {(modoProgramacion !== 'HOY' || evolucionCancelada) && (
+              <Pressable
+                style={[s.botonAceptarFecha, { marginBottom: 10 }]}
+                onPress={() => {
+                  setConfirmacionVisible(false);
+
+                  router.replace({
+                    pathname: '/citas',
+                    params: { atencion_id: atencionId },
+                  });
+                }}
+              >
+                <Text style={s.botonAceptarFechaTexto}>Programar cita</Text>
+              </Pressable>
+            )}
 
             <Pressable
               style={s.botonAceptarFecha}
@@ -2038,6 +1775,8 @@ export default function RegistrarActividadScreen() {
         </View>
       </Modal>
 
+      {flujoEvolucion}
+
       <MenuLateralDerecho
         visible={menuAbierto}
         onCerrar={() => setMenuAbierto(false)}
@@ -2054,6 +1793,32 @@ export default function RegistrarActividadScreen() {
    ============================================================ */
 
 const s = StyleSheet.create({
+  chipsProgramacion: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chipProgramacion: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#DCE6E4',
+    backgroundColor: '#FFFFFF',
+  },
+  chipProgramacionActivo: {
+    backgroundColor: '#E8F5F1',
+    borderColor: '#12665E',
+  },
+  chipProgramacionTexto: {
+    color: '#203432',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  chipProgramacionTextoActivo: {
+    color: '#12665E',
+    fontWeight: '800',
+  },
   contenedor: {
     flex: 1,
     backgroundColor: C.fondo,
@@ -2249,8 +2014,8 @@ const s = StyleSheet.create({
     color: C.texto,
     fontSize: 13,
     fontWeight: '700',
-    marginTop: 18,
-    marginBottom: 8,
+    marginTop: 14,
+    marginBottom: 6,
   },
   input: {
     borderWidth: 1,
@@ -2455,11 +2220,11 @@ const s = StyleSheet.create({
   },
   productoSeleccionado: {
     borderWidth: 1,
-    borderColor: '#D1E9DF',
-    borderRadius: 13,
-    padding: 13,
-    marginTop: 13,
-    backgroundColor: '#F8FCFA',
+    borderColor: '#E1E9E7',
+    borderRadius: 12,
+    padding: 12,
+    marginTop: 10,
+    backgroundColor: '#FFFFFF',
   },
   productoEncabezado: {
     flexDirection: 'row',

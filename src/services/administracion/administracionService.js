@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/administracion/administracionService.js');
 
 /**
  * PETCARE
@@ -262,7 +264,7 @@ export async function consultarIndicadoresAdministracion() {
       advertencias,
     };
   } catch (error) {
-    console.error(
+    log.error(
       'Error al consultar el resumen general:',
       error
     );

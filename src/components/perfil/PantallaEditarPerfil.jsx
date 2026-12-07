@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/components/perfil/PantallaEditarPerfil.jsx');
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -24,6 +26,8 @@ import {
 
 import EncabezadoPetCare from '../layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../layout/MenuLateralDerecho';
+import { esCelularValido } from '../../utils/validacionesComunes';
+import BotonVolver from '../layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -193,7 +197,7 @@ export default function PantallaEditarPerfil({
       setEstadoCuenta(data.estado_cuenta || '');
       setFechaRegistro(data.fecha_registro || '');
     } catch (e) {
-      console.error('RF05: error al cargar perfil:', e);
+      log.error('RF05: error al cargar perfil:', e);
       setError(
         e?.message === 'No se encontró una sesión activa.'
           ? e.message
@@ -254,7 +258,7 @@ export default function PantallaEditarPerfil({
   }
 
   function telefonoValido(valor) {
-    return /^9\d{8}$/.test(valor.trim());
+    return esCelularValido(valor.trim());
   }
 
   function solicitarConfirmacion() {
@@ -323,7 +327,7 @@ export default function PantallaEditarPerfil({
 
       onGuardado?.();
     } catch (e) {
-      console.error('RF05: error al guardar perfil:', e);
+      log.error('RF05: error al guardar perfil:', e);
 
       const mensaje = e?.message || MENSAJES_RF05.guardar;
 
@@ -376,6 +380,11 @@ export default function PantallaEditarPerfil({
     return (
       <View style={styles.contenedor}>
         <EncabezadoPetCare
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Mi perfil', ruta: '/perfil/perfil' },
+            { etiqueta: 'Editar información' },
+          ]}
           onAbrirMenu={() => setMenuVisible(true)}
         />
 
@@ -399,6 +408,11 @@ export default function PantallaEditarPerfil({
   return (
     <View style={styles.contenedor}>
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mi perfil', ruta: '/perfil/perfil' },
+          { etiqueta: 'Editar información' },
+        ]}
         onAbrirMenu={() => setMenuVisible(true)}
       />
 
@@ -414,20 +428,9 @@ export default function PantallaEditarPerfil({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.encabezadoFormulario}>
-            <TouchableOpacity
-              style={styles.botonVolver}
-              onPress={volver}
-              disabled={guardando}
-              accessibilityRole="button"
-              accessibilityLabel="Volver al perfil"
-            >
-              <Text style={styles.flecha}>‹</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={volver} disabled={guardando} />
 
             <View style={styles.encabezadoTexto}>
-              <Text style={styles.miga}>
-                Inicio / Mi perfil / Información personal
-              </Text>
               <Text style={styles.titulo}>Editar información</Text>
               <Text style={styles.subtitulo}>
                 Actualiza los datos de tu perfil.

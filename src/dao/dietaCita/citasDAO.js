@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/dietaCita/citasDAO.js');
 
 /**
  * ============================================================
@@ -41,7 +43,7 @@ export async function buscarMascotaPorHistoria(numeroHistoria) {
     .maybeSingle();
 
   if (error) {
-    console.error('RF51 - Error consultando mascota:', error.message);
+    log.error('RF51 - Error consultando mascota:', error.message);
     throw error;
   }
 
@@ -73,7 +75,7 @@ export async function obtenerAtencionPorId(atencionId) {
     .maybeSingle();
 
   if (error) {
-    console.error('RF51 - Error consultando atención:', error.message);
+    log.error('RF51 - Error consultando atención:', error.message);
     throw error;
   }
 
@@ -112,7 +114,7 @@ export async function buscarCitaDuplicada(
     .maybeSingle();
 
   if (error) {
-    console.error('RF51 - Error verificando cita duplicada:', error.message);
+    log.error('RF51 - Error verificando cita duplicada:', error.message);
     throw error;
   }
 
@@ -155,7 +157,7 @@ export async function insertarCita(datos) {
     .single();
 
   if (error) {
-    console.error('RF51 - Error registrando cita:', error.message);
+    log.error('RF51 - Error registrando cita:', error.message);
     throw error;
   }
 
@@ -191,7 +193,7 @@ export async function insertarCitaConActividades(datos) {
   );
 
   if (error) {
-    console.error(
+    log.error(
       'RF51 - Error registrando cita con actividades:',
       error.message
     );
@@ -264,7 +266,7 @@ export async function consultarProximasCitasConActividades(
     .order('hora_cita', { ascending: true });
 
   if (errorCitas) {
-    console.error(
+    log.error(
       'RF08 - Error consultando próximas citas:',
       errorCitas.message
     );
@@ -289,7 +291,6 @@ export async function consultarProximasCitasConActividades(
         atencion_id,
         tipo,
         estado,
-        fecha_prevista,
         eliminado
       )
     `)
@@ -299,7 +300,7 @@ export async function consultarProximasCitasConActividades(
     .eq('actividad.estado', 'Pendiente');
 
   if (errorDetalles) {
-    console.error(
+    log.error(
       'RF08 - Error consultando actividades de las citas:',
       errorDetalles.message
     );
@@ -371,7 +372,7 @@ export async function obtenerCitaPorId(citaId) {
     .maybeSingle();
 
   if (error) {
-    console.error('RF51 - Error consultando cita:', error.message);
+    log.error('RF51 - Error consultando cita:', error.message);
     throw error;
   }
 
@@ -407,7 +408,7 @@ export async function obtenerAtencionPorCita(citaId) {
     .maybeSingle();
 
   if (error) {
-    console.error(
+    log.error(
       'RF51 - Error verificando atención de la cita:',
       error.message
     );
@@ -450,7 +451,7 @@ export async function actualizarEstadoCita(citaId, nuevoEstado) {
     .single();
 
   if (error) {
-    console.error(
+    log.error(
       'RF51 - Error actualizando estado de cita:',
       error.message
     );
@@ -508,7 +509,7 @@ export async function consultarCitasPorMascota(numeroHistoria) {
     .order('hora_cita', { ascending: false });
 
   if (errorCitas) {
-    console.error(
+    log.error(
       'Seguimiento: error consultando citas:',
       errorCitas.message
     );
@@ -536,7 +537,6 @@ export async function consultarCitasPorMascota(numeroHistoria) {
         atencion_id,
         tipo,
         estado,
-        fecha_prevista,
         fecha_inicio,
         fecha_fin,
         fecha_registro,
@@ -548,7 +548,7 @@ export async function consultarCitasPorMascota(numeroHistoria) {
     .in('cita_id', idsCitas);
 
   if (errorDetalles) {
-    console.error(
+    log.error(
       'Seguimiento: error consultando actividades de citas:',
       errorDetalles.message
     );
@@ -621,7 +621,6 @@ export async function consultarActividadesPendientesProgramacion(
         tipo,
         tipo_id,
         estado,
-        fecha_prevista,
         fecha_inicio,
         fecha_fin,
         fecha_registro,
@@ -637,10 +636,10 @@ export async function consultarActividadesPendientesProgramacion(
       `)
       .eq('atencion.numero_historia', historia)
       .eq('estado', 'Pendiente')
-      .order('fecha_prevista', { ascending: true });
+      .order('fecha_registro', { ascending: true });
 
   if (errorActividades) {
-    console.error(
+    log.error(
       'Seguimiento: error consultando actividades pendientes:',
       errorActividades.message
     );
@@ -688,7 +687,7 @@ export async function consultarActividadesPendientesProgramacion(
       .in('actividad_id', idsActividades);
 
   if (errorRelaciones) {
-    console.error(
+    log.error(
       'Seguimiento: error consultando relaciones de citas:',
       errorRelaciones.message
     );

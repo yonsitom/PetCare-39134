@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/mascotas/index.jsx');
 
 // src/app/mascotas/index.jsx
 
@@ -26,6 +28,7 @@ import {
 } from '../../utils/validacionesBusquedaMascotas';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -91,7 +94,7 @@ export default function ListaMascotasScreen() {
           .single();
 
         if (errorPerfil) {
-          console.error(
+          log.error(
             'Error al consultar el perfil:',
             errorPerfil.message
           );
@@ -103,7 +106,7 @@ export default function ListaMascotasScreen() {
           setRolUsuario(data.rol || '');
         }
       } catch (e) {
-        console.error('Error al cargar el perfil:', e);
+        log.error('Error al cargar el perfil:', e);
       }
     }
 
@@ -123,7 +126,7 @@ export default function ListaMascotasScreen() {
 
       setMascotas(Array.isArray(resultado) ? resultado : []);
     } catch (e) {
-      console.error('Error al cargar mascotas:', e);
+      log.error('Error al cargar mascotas:', e);
       setError('No se pudieron cargar las mascotas.');
     } finally {
       setCargando(false);
@@ -220,7 +223,7 @@ export default function ListaMascotasScreen() {
       setMenuAbierto(false);
       router.replace('/');
     } catch (e) {
-      console.error('Error al cerrar sesión:', e);
+      log.error('Error al cerrar sesión:', e);
 
       Alert.alert(
         'Error',
@@ -275,7 +278,10 @@ export default function ListaMascotasScreen() {
       />
 
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mascotas' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -286,20 +292,11 @@ export default function ListaMascotasScreen() {
       />
 
       <View style={styles.contenido}>
-        <Text style={styles.migas}>Inicio / Mascotas</Text>
 
         <View style={styles.encabezadoPagina}>
           <View style={styles.bloqueTitulo}>
             <View style={styles.filaTitulo}>
-              <TouchableOpacity
-                style={styles.botonVolver}
-                onPress={volver}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Volver a la pantalla anterior"
-              >
-                <Text style={styles.flechaVolver}>‹</Text>
-              </TouchableOpacity>
+              <BotonVolver onPress={volver} />
 
               <Text style={styles.titulo}>Mascotas</Text>
             </View>

@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/perfil/contrasena.jsx');
 // ============================================================
 // PETCARE
 // RF05: Cambiar contraseña de la cuenta.
@@ -64,7 +66,7 @@ export default function CambiarContrasenaScreen() {
         setEstadoCuenta(data.estado_cuenta || 'Activo');
       }
     } catch (error) {
-      console.error(
+      log.error(
         'Error al cargar los datos para cambiar la contraseña:',
         error
       );
@@ -135,7 +137,7 @@ export default function CambiarContrasenaScreen() {
           ]
         );
       } catch (error) {
-        console.error(
+        log.error(
           'Error al cambiar la contraseña:',
           error
         );

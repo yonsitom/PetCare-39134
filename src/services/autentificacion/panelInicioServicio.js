@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/autentificacion/panelInicioServicio.js');
 
 import { supabase } from '../supabase';
 
@@ -7,7 +9,7 @@ import {
 
 import {
   consultarProximasCitasConActividades,
-} from '../../dao/dietaCita/citasDAO';
+} from '../../dao/citas/citasDAO';
 
 /**
  * ============================================================
@@ -97,7 +99,7 @@ export async function consultarResumenInicio() {
           .eq('eliminado', false),
       ]);
   } catch (error) {
-    console.error('RF08: error consultando resumen:', error);
+    log.error('RF08: error consultando resumen:', error);
 
     if (esErrorDeConexion(error)) {
       throw new Error(MENSAJES_ERROR.conexion);
@@ -114,12 +116,12 @@ export async function consultarResumenInicio() {
   }
 
   if (resultadoAtenciones?.error) {
-    console.error(resultadoAtenciones.error);
+    log.error(resultadoAtenciones.error);
     throw new Error(MENSAJES_ERROR.atenciones);
   }
 
   if (resultadoActividades?.error) {
-    console.error(resultadoActividades.error);
+    log.error(resultadoActividades.error);
     throw new Error(MENSAJES_ERROR.actividades);
   }
 
@@ -143,6 +145,65 @@ export async function consultarResumenInicio() {
 }
 
 /**
+ * RF08: trae la atención y la mascota (con su propietario) de cada
+ * actividad. Antes el Inicio mostraba "No disponible" porque la
+ * consulta de actividades no incluía esos datos.
+ */
+async function consultarAtencionesConMascota(idsAtencion) {
+  const ids = [...new Set(idsAtencion.filter(Boolean).map(Number))];
+
+  if (ids.length === 0) return new Map();
+
+  const { data, error } = await supabase
+    .from('atenciones')
+    .select(`
+      atencion_id,
+      numero_historia,
+      estado,
+      mascotas (
+        numero_historia,
+        nombre,
+        especie,
+        raza,
+        propietarios (
+          nombre,
+          apellido,
+          telefono
+        )
+      )
+    `)
+    .in('atencion_id', ids);
+
+  if (error) {
+    log.warn('RF08: no se pudieron leer las mascotas:', error.message);
+    return new Map();
+  }
+
+  const mapa = new Map();
+
+  (data ?? []).forEach((atencion) => {
+    const mascota = Array.isArray(atencion.mascotas)
+      ? atencion.mascotas[0]
+      : atencion.mascotas;
+
+    const propietario = Array.isArray(mascota?.propietarios)
+      ? mascota.propietarios[0]
+      : mascota?.propietarios;
+
+    mapa.set(Number(atencion.atencion_id), {
+      atencion_id: atencion.atencion_id,
+      numero_historia: atencion.numero_historia,
+      estado: atencion.estado,
+      mascota: mascota
+        ? { ...mascota, propietario: propietario ?? null }
+        : null,
+    });
+  });
+
+  return mapa;
+}
+
+/**
  * RF08:
  * Consulta actividades próximas y agrega la información de su cita.
  *
@@ -161,9 +222,11 @@ export async function consultarProximasActividadesInicio() {
 
   try {
     const [actividades, citas] = await Promise.all([
+      // Próximos tres días + citas vencidas todavía sin marcar.
       consultarActividadesProximasAVencer(
         fechaInicio,
-        fechaFin
+        fechaFin,
+        { incluirVencidas: true }
       ),
       consultarProximasCitasConActividades(
         fechaInicio,
@@ -192,21 +255,38 @@ export async function consultarProximasActividadesInicio() {
       });
     });
 
-    // Agregar a cada actividad los datos de su cita,
-    // si tiene una relación vigente.
-    return listaActividades.map((actividad) => {
-      const idActividad = Number(actividad.actividad_id);
+    const atenciones = await consultarAtencionesConMascota(
+      listaActividades.map((actividad) => actividad.atencion_id)
+    );
 
-      const cita = citasPorActividad.get(idActividad) ?? null;
+    // Agregar a cada actividad los datos de su cita (si tiene
+    // una relación vigente) y de su atención/mascota.
+    return listaActividades
+      .map((actividad) => {
+        const idActividad = Number(actividad.actividad_id);
 
-      return {
-        ...actividad,
-        cita,
-        pendienteProgramacion: cita === null,
-      };
-    });
+        const cita =
+          citasPorActividad.get(idActividad) ?? actividad.cita ?? null;
+        const atencion =
+          atenciones.get(Number(actividad.atencion_id)) ??
+          actividad.atencion ??
+          null;
+
+        return {
+          ...actividad,
+          atencion,
+          cita,
+          pendienteProgramacion: cita === null,
+        };
+      })
+      // Las de atenciones ya cerradas no se muestran.
+      .filter(
+        (actividad) =>
+          !actividad.atencion?.estado ||
+          actividad.atencion.estado === 'Activa'
+      );
   } catch (error) {
-    console.error(
+    log.error(
       'RF08: error consultando próximas actividades:',
       error
     );
@@ -238,7 +318,7 @@ export async function consultarProximasCitasInicio() {
 
     return Array.isArray(citas) ? citas : [];
   } catch (error) {
-    console.error(
+    log.error(
       'RF08: error consultando próximas citas:',
       error
     );
@@ -292,16 +372,16 @@ export async function consultarIndicadoresInicio() {
         .eq('eliminado', false)
         .eq('estado', 'No realizada'),
 
-      supabase
-        .from('actividades')
-        .select('actividad_id', {
-          count: 'exact',
-          head: true,
-        })
-        .eq('eliminado', false)
-        .eq('estado', 'Pendiente')
-        .gte('fecha_prevista', fechaInicio)
-        .lte('fecha_prevista', fechaFin),
+      // Por vencer = actividades pendientes cuya CITA cae en los
+      // próximos 3 días (las actividades ya no tienen fecha propia).
+      consultarActividadesProximasAVencer(fechaInicio, fechaFin)
+        .then((lista) => ({ count: lista.length, error: null }))
+        // Si falla, solo este contador queda en 0: no bloquea
+        // los demás indicadores del Inicio.
+        .catch((error) => {
+          log.warn('RF10: no se pudo contar las citas por vencer:', error?.message);
+          return { count: 0, error: null };
+        }),
 
       supabase
         .from('atenciones')
@@ -312,7 +392,7 @@ export async function consultarIndicadoresInicio() {
         .eq('estado', 'Activa'),
     ]);
   } catch (error) {
-    console.error(
+    log.error(
       'RF09/RF10: error consultando indicadores:',
       error
     );
@@ -325,7 +405,7 @@ export async function consultarIndicadoresInicio() {
   }
 
   if (consultas[4]?.error) {
-    console.error(
+    log.error(
       'RF09: error consultando atenciones activas:',
       consultas[4].error
     );
@@ -343,7 +423,7 @@ export async function consultarIndicadoresInicio() {
   );
 
   if (resultadoConError) {
-    console.error(
+    log.error(
       'RF10: error consultando indicadores:',
       resultadoConError.error
     );

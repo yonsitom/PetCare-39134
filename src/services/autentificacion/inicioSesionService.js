@@ -1,3 +1,4 @@
+import { esCorreoValido } from '../../utils/validacionesComunes';
 
 /*
  * RF01 — Inicio de sesión
@@ -47,7 +48,7 @@ function crearResultado(estado, datosAdicionales = {}) {
 }
 
 function correoTieneFormatoValido(correo) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo);
+  return esCorreoValido(correo);
 }
 
 /**

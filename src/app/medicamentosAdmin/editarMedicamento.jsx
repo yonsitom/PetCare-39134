@@ -1,9 +1,12 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/medicamentosAdmin/editarMedicamento.jsx');
 
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   SafeAreaView,
   ScrollView,
@@ -22,6 +25,7 @@ import {
   consultarMedicamentoPorId,
   editarMedicamento as actualizarMedicamento,
 } from '../../services/administracion/medicamentosService';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -54,6 +58,10 @@ export default function EditarMedicamento() {
   const [guardando, setGuardando] = useState(false);
   const [errorCarga, setErrorCarga] = useState('');
   const [errores, setErrores] = useState({});
+
+  // Estado del modal de confirmación.
+  const [modalExitoVisible, setModalExitoVisible] = useState(false);
+  const [idMedicamentoActualizado, setIdMedicamentoActualizado] = useState(null);
 
   const esAdministrador =
     String(rolUsuario).trim().toLowerCase() === 'administrador';
@@ -129,7 +137,7 @@ export default function EditarMedicamento() {
       setConcentracion(registro.concentracion || '');
       setCategoria(registro.categoria || 'Medicamento');
     } catch (e) {
-      console.error('Error al cargar medicamento para editar:', e);
+      log.error('Error al cargar medicamento para editar:', e);
       setErrorCarga(
         e?.message || 'No se pudo cargar la información del medicamento.'
       );
@@ -152,7 +160,7 @@ export default function EditarMedicamento() {
             setCargando(false);
           }
         } catch (e) {
-          console.error('Error al inicializar edición:', e);
+          log.error('Error al inicializar edición:', e);
 
           if (vigente) {
             setErrorCarga(
@@ -233,24 +241,10 @@ export default function EditarMedicamento() {
         categoria: categoria.trim(),
       };
 
-      Alert.alert(
-        'Cambios guardados',
-        'El medicamento se actualizó correctamente.',
-        [
-          {
-            text: 'Aceptar',
-            onPress: () =>
-              router.replace({
-                pathname: '/medicamentosAdmin/detalleMedicamento',
-                params: {
-                  id: String(registroFinal.medicamento_id),
-                },
-              }),
-          },
-        ]
-      );
+      setIdMedicamentoActualizado(registroFinal.medicamento_id);
+      setModalExitoVisible(true);
     } catch (e) {
-      console.error('Error al guardar medicamento:', e);
+      log.error('Error al guardar medicamento:', e);
 
       Alert.alert(
         'No se pudo guardar',
@@ -306,6 +300,12 @@ export default function EditarMedicamento() {
       <StatusBar barStyle="dark-content" backgroundColor={C.blanco} />
 
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Medicamentos', ruta: '/medicamentosAdmin/medicamentos' },
+          { etiqueta: 'Editar' },
+        ]}
         nombreUsuario={nombreUsuario}
         rolUsuario={rolUsuario}
         onAbrirMenu={() => setMenuAbierto(true)}
@@ -320,32 +320,8 @@ export default function EditarMedicamento() {
           contentContainerStyle={styles.contenido}
           keyboardShouldPersistTaps="handled"
         >
-          <View style={styles.migas}>
-            <Text
-              style={styles.enlaceMiga}
-              onPress={() => router.replace('/inicio')}
-            >
-              Inicio
-            </Text>
-            <Text style={styles.separador}> / </Text>
-            <Text
-              style={styles.enlaceMiga}
-              onPress={() => router.replace('/medicamentosAdmin/medicamentos')}
-            >
-              Medicamentos
-            </Text>
-            <Text style={styles.separador}> / </Text>
-            <Text style={styles.migaActual}>Editar</Text>
-          </View>
-
           <View style={styles.encabezadoPagina}>
-            <TouchableOpacity
-              style={styles.botonVolver}
-              onPress={cancelar}
-              accessibilityLabel="Cancelar edición y volver al detalle"
-            >
-              <Text style={styles.flechaVolver}>‹</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={cancelar} />
 
             <View style={styles.bloqueTitulo}>
               <Text style={styles.titulo}>Editar medicamento</Text>
@@ -561,6 +537,45 @@ export default function EditarMedicamento() {
         rolUsuario={rolUsuario}
         onCerrarSesion={cerrarSesion}
       />
+
+      {/* Modal personalizado de confirmación de edición. */}
+      <Modal
+        visible={modalExitoVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {}}
+      >
+        <View style={styles.modalFondo}>
+          <View style={styles.modalTarjeta}>
+            <View style={styles.modalIconoExito}>
+              <Text style={styles.modalCheck}>✓</Text>
+            </View>
+
+            <Text style={styles.modalTitulo}>¡Cambios guardados!</Text>
+
+            <Text style={styles.modalMensaje}>
+              El medicamento se actualizó correctamente.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.modalBoton}
+              activeOpacity={0.85}
+              onPress={() => {
+                setModalExitoVisible(false);
+                router.replace({
+                  pathname: '/medicamentosAdmin/detalleMedicamento',
+                  params: {
+                    id: String(idMedicamentoActualizado),
+                  },
+                });
+              }}
+            >
+              <Text style={styles.modalTextoBoton}>Aceptar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -838,6 +853,74 @@ const styles = StyleSheet.create({
   textoBotonPrimario: {
     color: C.blanco,
     fontSize: 13,
+    fontWeight: '800',
+  },
+
+  // Estilos del modal de confirmación.
+  modalFondo: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalTarjeta: {
+    width: '100%',
+    maxWidth: 390,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    paddingHorizontal: 25,
+    paddingTop: 30,
+    paddingBottom: 24,
+    alignItems: 'center',
+    elevation: 12,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+  },
+  modalIconoExito: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#E8F6EC',
+    borderWidth: 1,
+    borderColor: '#B8E5C5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  modalCheck: {
+    color: '#25834B',
+    fontSize: 39,
+    fontWeight: '800',
+    lineHeight: 45,
+  },
+  modalTitulo: {
+    color: '#203432',
+    fontSize: 20,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  modalMensaje: {
+    color: '#64748B',
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginTop: 10,
+    marginBottom: 24,
+  },
+  modalBoton: {
+    width: '100%',
+    minHeight: 47,
+    borderRadius: 11,
+    backgroundColor: '#12665E',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalTextoBoton: {
+    color: '#FFFFFF',
+    fontSize: 14,
     fontWeight: '800',
   },
 });

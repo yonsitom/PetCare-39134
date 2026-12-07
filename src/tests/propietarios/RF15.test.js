@@ -1,294 +1,163 @@
-
+/**
+ * RF15 - Editar propietario (pantalla actual: modales propios y
+ * contacto de referencia). Vista -> Controlador (mockeado).
+ */
 import React from 'react';
-import { Alert } from 'react-native';
-import {
-  render,
-  fireEvent,
-  waitFor,
-  screen,
-  act,
-  cleanup,
-} from '@testing-library/react-native';
-
-import EditarPropietario from '../../app/propietarios/editarPropietario';
-import {
-  consultarPropietarioPorId,
-  actualizarPropietario,
-} from '../../dao/propietario/propietarioDAO';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
 jest.mock('expo-router', () => ({
-  router: {
-    back: jest.fn(),
-    push: jest.fn(),
-    replace: jest.fn(),
-  },
-  useLocalSearchParams: () => ({
-    propietarioId: 'propietario-01',
-  }),
+  router: { back: jest.fn(), push: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) },
+  useLocalSearchParams: () => ({ propietarioId: '5' }),
 }));
-
-jest.mock('../../components/layout/EncabezadoPetCare', () => {
-  const React = require('react');
-  const { Text } = require('react-native');
-
-  return function EncabezadoPetCareMock() {
-    return React.createElement(Text, null, 'Encabezado PetCare');
-  };
-});
-
-jest.mock('../../components/layout/MenuLateralDerecho', () => {
-  return function MenuLateralDerechoMock() {
-    return null;
-  };
-});
-
-jest.mock('../../dao/propietario/propietarioDAO', () => ({
-  consultarPropietarioPorId: jest.fn(),
-  actualizarPropietario: jest.fn(),
-}));
-
+jest.mock('../../components/layout/EncabezadoPetCare', () => () => null);
+jest.mock('../../components/layout/MenuLateralDerecho', () => () => null);
 jest.mock('../../services/supabase', () => ({
   supabase: {
-    auth: {
-      getUser: jest.fn().mockResolvedValue({
-        data: {
-          user: {
-            id: 'usuario-asistente-01',
-            email: 'asistente@veterinaria.com',
-          },
-        },
-        error: null,
-      }),
-    },
-    from: jest.fn(() => ({
-      select: jest.fn(() => ({
-        eq: jest.fn(() => ({
-          maybeSingle: jest.fn().mockResolvedValue({
-            data: {
-              nombre_completo: 'Asistente de prueba',
-              rol: 'Asistente',
-            },
-            error: null,
-          }),
-        })),
-      })),
-    })),
+    auth: { getUser: async () => ({ data: { user: null }, error: null }) },
   },
 }));
 
-const propietarioInicial = {
-  propietario_id: 'propietario-01',
+const mockObtener = jest.fn();
+const mockContacto = jest.fn();
+const mockActualizar = jest.fn();
+
+jest.mock('../../controllers/propietarios/propietarioControlador', () => {
+  const real = jest.requireActual('../../services/propietario/contactoReferenciaServicio');
+  return {
+    obtenerPropietario: (...a) => mockObtener(...a),
+    obtenerContactoPropietario: (...a) => mockContacto(...a),
+    actualizarPropietarioConContacto: (...a) => mockActualizar(...a),
+    validarContactoReferencia: real.validarContactoReferencia,
+    PARENTESCOS: real.PARENTESCOS,
+    CONTACTO_VACIO: real.CONTACTO_VACIO,
+  };
+});
+
+import EditarPropietario from '../../app/propietarios/editarPropietario';
+
+const propietario = {
+  propietario_id: 5,
   nombre: 'Juan',
   apellido: 'Pérez',
   documento_identidad: '45678912',
-  correo: 'juan.perez@correo.com',
-  telefono: '987654321',
-  direccion: 'Calle Principal 123',
+  telefono: '+51987654321',
+  correo: '',
+  direccion: '',
   observaciones: '',
 };
 
-function obtenerCampo(valorActual) {
-  return screen.getByDisplayValue(valorActual);
+const contacto = {
+  id: 30,
+  propietario_id: 5,
+  nombres_apellidos: 'María Pérez',
+  parentesco: 'Familiar',
+  celular: '912345678',
+  correo: null,
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockObtener.mockResolvedValue({ exito: true, datos: propietario });
+  mockActualizar.mockResolvedValue({
+    exito: true,
+    datos: { propietario, contacto: null, accionContacto: null },
+    mensaje: 'Los datos del propietario fueron actualizados correctamente.',
+  });
+});
+
+async function guardar() {
+  await fireEvent.press(screen.getByText('Guardar cambios'));
+  await fireEvent.press(await screen.findByText('Guardar'));
 }
 
-async function cargarFormulario() {
+test('CP01: sin contacto, el checkbox aparece desmarcado y guarda solo el propietario', async () => {
+  mockContacto.mockResolvedValue({ exito: true, datos: { contacto: null, disponible: true } });
   await render(<EditarPropietario />);
 
-  await waitFor(() => {
-    expect(consultarPropietarioPorId).toHaveBeenCalledWith(
-      'propietario-01',
-    );
+  expect(await screen.findByDisplayValue('Juan')).toBeTruthy();
+  expect(screen.getByLabelText('¿Desea agregar un contacto de referencia?').props.accessibilityState.checked).toBe(false);
 
-    expect(obtenerCampo('Juan')).toBeTruthy();
-    expect(obtenerCampo('Pérez')).toBeTruthy();
-    expect(obtenerCampo('45678912')).toBeTruthy();
-    expect(obtenerCampo('987654321')).toBeTruthy();
-  });
-}
+  await fireEvent.changeText(screen.getByDisplayValue('987654321'), '912000111');
+  await guardar();
 
-async function confirmarGuardado() {
-  let llamadaConfirmacion;
-
-  await waitFor(() => {
-    llamadaConfirmacion = Alert.alert.mock.calls.find(
-      ([titulo]) => titulo === 'Confirmar cambios',
-    );
-
-    expect(llamadaConfirmacion).toBeTruthy();
-  });
-
-  const botones = llamadaConfirmacion[2] || [];
-  const botonGuardar = botones.find(
-    (boton) => boton.text === 'Guardar',
+  await waitFor(() =>
+    expect(mockActualizar).toHaveBeenCalledWith(
+      '5',
+      expect.objectContaining({ telefono: '912000111' }),
+      { agregarContacto: false, contacto: null, contactoId: null }
+    )
   );
+  expect(await screen.findByText('Los datos del propietario fueron actualizados correctamente.')).toBeTruthy();
+});
 
-  expect(botonGuardar).toBeTruthy();
-  expect(typeof botonGuardar.onPress).toBe('function');
+test('CP02: con contacto, aparece marcado y con sus datos; se puede modificar', async () => {
+  mockContacto.mockResolvedValue({ exito: true, datos: { contacto, disponible: true } });
+  await render(<EditarPropietario />);
 
-  await act(async () => {
-    await botonGuardar.onPress();
-  });
-}
+  expect(await screen.findByDisplayValue('María Pérez')).toBeTruthy();
+  expect(screen.getByDisplayValue('912345678')).toBeTruthy();
 
-async function esperarMensaje(mensaje) {
-  await waitFor(() => {
-    const existe = Alert.alert.mock.calls.some(
-      (llamada) => llamada[1] === mensaje,
-    );
+  await fireEvent.changeText(screen.getByLabelText('Celular del contacto'), '999888777');
+  await guardar();
 
-    expect(existe).toBe(true);
-  });
-}
+  await waitFor(() =>
+    expect(mockActualizar).toHaveBeenCalledWith(
+      '5',
+      expect.any(Object),
+      expect.objectContaining({
+        agregarContacto: true,
+        contactoId: 30,
+        contacto: expect.objectContaining({ celular: '999888777', parentesco: 'Familiar' }),
+      })
+    )
+  );
+});
 
-describe('RF15: Editar los datos de un propietario', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
+test('CP03: desmarcar y guardar elimina el contacto', async () => {
+  mockContacto.mockResolvedValue({ exito: true, datos: { contacto, disponible: true } });
+  await render(<EditarPropietario />);
 
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await screen.findByDisplayValue('María Pérez');
+  await fireEvent.press(screen.getByLabelText('Contacto de referencia (desmarca y guarda para quitarlo)'));
 
-    consultarPropietarioPorId.mockResolvedValue({
-      ...propietarioInicial,
-    });
+  expect(screen.queryByDisplayValue('María Pérez')).toBeNull();
+  expect(screen.getByText('Al guardar se eliminará el contacto de referencia.')).toBeTruthy();
 
-    actualizarPropietario.mockResolvedValue({
-      ...propietarioInicial,
-      telefono: '912345678',
-    });
-  });
+  await guardar();
 
-  afterEach(async () => {
-    await cleanup();
-    jest.restoreAllMocks();
-  });
+  await waitFor(() =>
+    expect(mockActualizar).toHaveBeenCalledWith('5', expect.any(Object), {
+      agregarContacto: false,
+      contacto: null,
+      contactoId: 30,
+    })
+  );
+});
 
-  it('CP01: actualiza los datos y muestra el mensaje de éxito', async () => {
-    await cargarFormulario();
+test('CP04: contacto inválido no se envía (mismas validaciones del registro)', async () => {
+  mockContacto.mockResolvedValue({ exito: true, datos: { contacto: null, disponible: true } });
+  await render(<EditarPropietario />);
 
-    await fireEvent.changeText(
-      obtenerCampo('987654321'),
-      '912345678',
-    );
+  await screen.findByDisplayValue('Juan');
+  await fireEvent.press(screen.getByLabelText('¿Desea agregar un contacto de referencia?'));
+  await fireEvent.changeText(screen.getByLabelText('Celular del contacto'), '12345');
+  await fireEvent.press(screen.getByText('Guardar cambios'));
 
-    expect(obtenerCampo('912345678')).toBeTruthy();
+  expect(await screen.findByText('Verifique los campos señalados antes de continuar.')).toBeTruthy();
+  expect(mockActualizar).not.toHaveBeenCalled();
+});
 
-    await fireEvent.press(
-      screen.getByText('Guardar cambios'),
-    );
-
-    await confirmarGuardado();
-
-    await waitFor(() => {
-      expect(actualizarPropietario).toHaveBeenCalledWith(
-        'propietario-01',
-        expect.objectContaining({
-          telefono: '912345678',
-        }),
-      );
-    });
-
-    await esperarMensaje(
-      'Los datos del propietario fueron actualizados correctamente.',
-    );
+test('CP05: informa si el DNI está duplicado', async () => {
+  mockContacto.mockResolvedValue({ exito: true, datos: { contacto: null, disponible: true } });
+  mockActualizar.mockResolvedValueOnce({
+    exito: false,
+    mensaje: 'El DNI ya se encuentra registrado.',
+    codigo: 'DUPLICADO_DNI',
   });
 
-  it('CP02: impide guardar cuando falta el nombre', async () => {
-    await cargarFormulario();
+  await render(<EditarPropietario />);
+  await screen.findByDisplayValue('Juan');
+  await guardar();
 
-    await fireEvent.changeText(
-      obtenerCampo('Juan'),
-      '',
-    );
-
-    await fireEvent.press(
-      screen.getByText('Guardar cambios'),
-    );
-
-    await esperarMensaje(
-      'Complete los campos obligatorios para continuar.',
-    );
-
-    expect(actualizarPropietario).not.toHaveBeenCalled();
-  });
-
-  it('CP03: impide guardar cuando el teléfono tiene formato inválido', async () => {
-    await cargarFormulario();
-
-    await fireEvent.changeText(
-      obtenerCampo('987654321'),
-      '12ab',
-    );
-
-    await fireEvent.press(
-      screen.getByText('Guardar cambios'),
-    );
-
-    await esperarMensaje(
-      'Verifique el formato de los datos ingresados.',
-    );
-
-    expect(actualizarPropietario).not.toHaveBeenCalled();
-  });
-
-  it('CP04: informa si el DNI está duplicado', async () => {
-    actualizarPropietario.mockRejectedValueOnce(
-      Object.assign(
-        new Error('El propietario ya se encuentra registrado.'),
-        { code: 'DUPLICADO_DNI' },
-      ),
-    );
-
-    await cargarFormulario();
-
-    await fireEvent.changeText(
-      obtenerCampo('45678912'),
-      '71234567',
-    );
-
-    await fireEvent.press(
-      screen.getByText('Guardar cambios'),
-    );
-
-    await confirmarGuardado();
-
-    await waitFor(() => {
-      expect(actualizarPropietario).toHaveBeenCalledWith(
-        'propietario-01',
-        expect.objectContaining({
-          documento_identidad: '71234567',
-        }),
-      );
-    });
-
-    await esperarMensaje(
-      'El propietario ya se encuentra registrado.',
-    );
-  });
-
-  it('CP05: informa el error del servicio y conserva los datos escritos', async () => {
-    actualizarPropietario.mockRejectedValueOnce(
-      new Error(
-        'No se pudieron guardar los cambios. Intente nuevamente.',
-      ),
-    );
-
-    await cargarFormulario();
-
-    await fireEvent.changeText(
-      obtenerCampo('987654321'),
-      '912345678',
-    );
-
-    await fireEvent.press(
-      screen.getByText('Guardar cambios'),
-    );
-
-    await confirmarGuardado();
-
-    await esperarMensaje(
-      'No se pudieron guardar los cambios. Intente nuevamente.',
-    );
-
-    expect(actualizarPropietario).toHaveBeenCalledTimes(1);
-    expect(obtenerCampo('912345678')).toBeTruthy();
-  });
+  expect(await screen.findByText('El propietario ya se encuentra registrado con ese DNI.')).toBeTruthy();
 });

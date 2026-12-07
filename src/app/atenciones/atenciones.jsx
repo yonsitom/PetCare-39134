@@ -1,25 +1,26 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/atenciones/atenciones.jsx');
 
  // src/app/atenciones.jsx
-// RF02: Control de acceso según el rol del usuario.
-// RF05: Consulta del perfil del usuario autenticado.
-// RF07: Cierre de sesión.
 // RF21-RF28: Consulta y visualización de atenciones.
-// RF: Búsqueda y filtrado de atenciones.
+// - Búsqueda + filtros Todas / Activas / Finalizadas (el filtro de
+//   estado se aplica en la consulta: controlador -> DAO).
+// - Cada tarjeta tiene "Ver detalle" y abre directo el detalle de
+//   esa atención (activa o finalizada). Aquí NO se muestra el
+//   historial de la mascota (eso está en Seguimiento).
 //
-// Arquitectura:
-// Vista -> Controlador de atenciones -> DAO/servicios.
-// El perfil se consulta mediante perfilDAO.
+// Arquitectura: Vista -> Controlador -> DAO -> Supabase.
+// El menú lateral lo maneja EncabezadoPetCare.
 
 import React, {
   useCallback,
-  useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   RefreshControl,
   SafeAreaView,
@@ -31,29 +32,21 @@ import {
   View,
 } from 'react-native';
 
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import {
   listarAtenciones,
 } from '../../controllers/atenciones/atencionesControlador';
 
 import {
-  filtrarAtencionesPorEstado,
   obtenerFiltroEstadoInicial,
 } from '../../services/atencion/atencionesFiltroServicio';
 
-import { consultarPerfilPorId } from '../../dao/autentificacion/perfilDAO';
-import { supabase } from '../../services/supabase';
 
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
-import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 
-const FILTROS = [
-  { etiqueta: 'Todas', valor: 'Todas' },
-  { etiqueta: 'Activas', valor: 'Activa' },
-  { etiqueta: 'Finalizadas', valor: 'Finalizada' },
-];
 
 function obtenerTexto(valor, alternativo = 'No especificado') {
   if (valor === null || valor === undefined || valor === '') {
@@ -69,54 +62,6 @@ function normalizarTexto(valor) {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
-}
-
-function obtenerIdentificador(atencion) {
-  return (
-    atencion?.atencion_id ??
-    atencion?.id ??
-    atencion?.numero_historia ??
-    ''
-  );
-}
-
-// RF21-RF28: admite las distintas formas del objeto devuelto por el controlador.
-function obtenerNombreMascota(atencion) {
-  return (
-    atencion?.mascota?.nombre ??
-    atencion?.mascotas?.nombre ??
-    atencion?.nombre_mascota ??
-    atencion?.mascota_nombre ??
-    'Mascota sin nombre'
-  );
-}
-
-// RF21-RF28: utiliza el nombre real cuando viene incluido en los datos.
-function obtenerNombrePropietario(atencion) {
-  const propietario =
-    atencion?.propietario ??
-    atencion?.propietarios ??
-    atencion?.mascota?.propietario ??
-    atencion?.mascota?.propietarios ??
-    atencion?.mascotas?.propietario ??
-    atencion?.mascotas?.propietarios;
-
-  const nombreCompleto =
-    propietario?.nombre_completo ??
-    [
-      propietario?.nombre,
-      propietario?.apellido,
-    ]
-      .filter((parte) => String(parte ?? '').trim())
-      .join(' ')
-      .trim();
-
-  return (
-    nombreCompleto ||
-    atencion?.nombre_propietario ||
-    atencion?.propietario_nombre ||
-    'Propietario no especificado'
-  );
 }
 
 function obtenerEstado(atencion) {
@@ -184,6 +129,13 @@ function obtenerColorEstado(estado) {
   };
 }
 
+// Filtros de estado (se aplican en la consulta: controlador -> DAO).
+const FILTROS = [
+  { etiqueta: 'Todas', valor: 'Todas' },
+  { etiqueta: 'Activas', valor: 'Activa' },
+  { etiqueta: 'Finalizadas', valor: 'Finalizada' },
+];
+
 export default function Atenciones() {
   const router = useRouter();
   const parametros = useLocalSearchParams();
@@ -193,222 +145,128 @@ export default function Atenciones() {
   const [actualizando, setActualizando] = useState(false);
   const [errorCarga, setErrorCarga] = useState(false);
 
+  // Desde Inicio ("Atenciones activas") llega estado=Activa.
   const [filtroEstado, setFiltroEstado] = useState(() =>
     obtenerFiltroEstadoInicial(parametros?.estado)
   );
-
   const [busqueda, setBusqueda] = useState('');
-  const [menuAbierto, setMenuAbierto] = useState(false);
 
-  // RF02 y RF05: perfil real del usuario autenticado.
-  const [nombreUsuario, setNombreUsuario] = useState('');
-  const [rolUsuario, setRolUsuario] = useState('');
+  const yaCargo = useRef(false);
+  const filtroRef = useRef(filtroEstado);
 
-  // RF21-RF28: la vista solicita los datos al controlador.
+  // RF21: la vista pide los datos al controlador con el filtro elegido.
   const cargarAtenciones = useCallback(async (esActualizacion = false) => {
-    if (esActualizacion) {
-      setActualizando(true);
-    } else {
-      setCargando(true);
-    }
+    if (esActualizacion) setActualizando(true);
+    else setCargando(true);
 
     setErrorCarga(false);
 
     try {
-      const resultado = await listarAtenciones();
-
-      const lista = Array.isArray(resultado)
-        ? resultado
-        : Array.isArray(resultado?.data)
-          ? resultado.data
-          : [];
-
-      setAtenciones(lista);
+      const lista = await listarAtenciones({ estado: filtroRef.current });
+      setAtenciones(Array.isArray(lista) ? lista : []);
     } catch (error) {
-      console.error('Error al cargar las atenciones:', error);
+      log.error('Error al cargar las atenciones:', error);
       setErrorCarga(true);
-
-      Alert.alert(
-        'No se pudieron cargar las atenciones',
-        'Verifica tu conexión e inténtalo nuevamente.'
-      );
     } finally {
       setCargando(false);
       setActualizando(false);
     }
   }, []);
 
-  // RF02 y RF05: consulta el perfil usando el DAO.
-  const cargarPerfilUsuario = useCallback(async () => {
-    try {
-      const {
-        data: { user },
-        error,
-      } = await supabase.auth.getUser();
+  // Al recibir el foco (también al volver del detalle) se actualiza.
+  useFocusEffect(
+    useCallback(() => {
+      cargarAtenciones(yaCargo.current);
+      yaCargo.current = true;
+    }, [cargarAtenciones])
+  );
 
-      if (error) {
-        throw error;
-      }
+  const cambiarFiltro = (valor) => {
+    if (valor === filtroEstado) return;
+    filtroRef.current = valor;
+    setFiltroEstado(valor);
+    cargarAtenciones(false);
+  };
 
-      if (!user) {
-        setNombreUsuario('');
-        setRolUsuario('');
-        return;
-      }
-
-      const perfil = await consultarPerfilPorId(user.id);
-
-      setNombreUsuario(perfil?.nombre_completo ?? '');
-      setRolUsuario(perfil?.rol ?? '');
-    } catch (errorPerfil) {
-      console.error(
-        'Error al cargar el perfil del usuario:',
-        errorPerfil
-      );
-
-      setNombreUsuario('');
-      setRolUsuario('');
-    }
-  }, []);
-
-  useEffect(() => {
-    const temporizador = setTimeout(() => {
-      cargarAtenciones();
-      cargarPerfilUsuario();
-    }, 0);
-
-    return () => clearTimeout(temporizador);
-  }, [cargarAtenciones, cargarPerfilUsuario]);
-
-  // RF: conserva los filtros y aplica la búsqueda a los datos reales.
+  // Búsqueda local: mascota, historia clínica, propietario, DNI o N.º.
   const atencionesFiltradas = useMemo(() => {
-    let resultado = Array.isArray(atenciones) ? atenciones : [];
+    const texto = normalizarTexto(busqueda);
 
-    if (filtroEstado && filtroEstado !== 'Todas') {
-      resultado = filtrarAtencionesPorEstado(
-        resultado,
-        filtroEstado
-      );
+    if (!texto) return atenciones;
 
-      if (!Array.isArray(resultado)) {
-        resultado = [];
-      }
-    }
-
-    const textoBusqueda = normalizarTexto(busqueda);
-
-    if (!textoBusqueda) {
-      return resultado;
-    }
-
-    return resultado.filter((atencion) => {
-      const campos = [
-        obtenerIdentificador(atencion),
-        obtenerNombreMascota(atencion),
-        obtenerNombrePropietario(atencion),
+    return atenciones.filter((atencion) =>
+      [
+        atencion?.atencion_id,
+        atencion?.nombre_mascota,
         atencion?.numero_historia,
+        atencion?.mascota?.especie,
+        atencion?.nombre_propietario,
+        atencion?.propietario?.documento_identidad,
         atencion?.observaciones,
-        atencion?.estado,
-      ];
+      ].some((campo) => normalizarTexto(campo).includes(texto))
+    );
+  }, [atenciones, busqueda]);
 
-      return campos.some((campo) =>
-        normalizarTexto(campo).includes(textoBusqueda)
-      );
-    });
-  }, [atenciones, filtroEstado, busqueda]);
-
-  // RF: navegación al detalle de la atención.
+  // "Ver detalle": va directo al detalle de esa atención.
   const abrirDetalleAtencion = useCallback(
     (atencion) => {
-      const id = atencion?.atencion_id ?? atencion?.id;
+      const idTexto = String(atencion?.atencion_id ?? '').trim();
 
-      if (!id) {
-        Alert.alert(
-          'Atención no disponible',
-          'No se encontró el identificador de esta atención.'
-        );
+      if (!/^\d+$/.test(idTexto) || Number(idTexto) <= 0) {
+        log.error('[ATENCIONES] Identificador no válido:', atencion);
         return;
       }
 
-router.push({
-  pathname: '/atenciones/detalleAtencion',
-  params: { atencionId: String(id) },
-});
+      router.push({
+        pathname: '/atenciones/detalleAtencion',
+        params: { atencion_id: idTexto },
+      });
     },
     [router]
   );
 
-  // RF: navegación al registro de atención.
-  const abrirRegistroAtencion = useCallback(() => {
-router.push('/atenciones/nuevaAtencion');
-  }, [router]);
-
-  // RF: volver a la pantalla anterior.
   const volver = useCallback(() => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/inicio');
-    }
+    if (router.canGoBack()) router.back();
+    else router.replace('/inicio');
   }, [router]);
 
-  // RF07: cierre de sesión.
-  const cerrarSesion = useCallback(async () => {
-    try {
-      const { error } = await supabase.auth.signOut();
-
-      if (error) {
-        throw error;
-      }
-
-      setMenuAbierto(false);
-      router.replace('/');
-    } catch (error) {
-      console.error('Error al cerrar sesión:', error);
-
-      Alert.alert(
-        'No se pudo cerrar la sesión',
-        'Inténtalo nuevamente.'
-      );
-    }
-  }, [router]);
-
-  // RF21-RF28: tarjeta de cada atención.
   const renderizarAtencion = useCallback(
     ({ item }) => {
       const estado = obtenerEstado(item);
-      const coloresEstado = obtenerColorEstado(estado);
+      const colores = obtenerColorEstado(estado);
+      const mascota = item?.mascota;
 
       return (
         <TouchableOpacity
           style={estilos.tarjeta}
           onPress={() => abrirDetalleAtencion(item)}
-          activeOpacity={0.8}
+          activeOpacity={0.85}
           accessibilityRole="button"
-          accessibilityLabel={`Ver atención de ${obtenerNombreMascota(item)}`}
+          accessibilityLabel={`Ver detalle de la atención ${item?.atencion_id}`}
         >
-                   <View style={estilos.tarjetaEncabezado}>
-            <View style={estilos.identificadorContenedor}>
-              <Text
-                style={estilos.nombreMascotaTitulo}
-                numberOfLines={2}
-              >
-                {obtenerNombreMascota(item)}
+          <View style={estilos.tarjetaEncabezado}>
+            <View style={estilos.avatarMascota}>
+              <Text style={estilos.avatarMascotaTexto}>
+                {String(item?.nombre_mascota || 'M').trim().charAt(0).toUpperCase() || 'M'}
               </Text>
             </View>
 
-            <View
-              style={[
-                estilos.etiquetaEstado,
-                { backgroundColor: coloresEstado.fondo },
-              ]}
-            >
-              <Text
-                style={[
-                  estilos.etiquetaEstadoTexto,
-                  { color: coloresEstado.texto },
-                ]}
-              >
+            <View style={estilos.identificadorContenedor}>
+              <Text style={estilos.nombreMascotaLista} numberOfLines={1}>
+                {obtenerTexto(item?.nombre_mascota, 'Mascota sin nombre')}
+              </Text>
+              <Text style={estilos.textoMascota} numberOfLines={1}>
+                {[mascota?.especie, `HC ${obtenerTexto(item?.numero_historia, '—')}`]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
+              <Text style={estilos.textoMascota} numberOfLines={1}>
+                👤 {obtenerTexto(item?.nombre_propietario, 'Propietario no especificado')}
+              </Text>
+            </View>
+
+            <View style={[estilos.etiquetaEstado, { backgroundColor: colores.fondo }]}>
+              <Text style={[estilos.etiquetaEstadoTexto, { color: colores.texto }]}>
                 {obtenerTexto(estado)}
               </Text>
             </View>
@@ -416,43 +274,19 @@ router.push('/atenciones/nuevaAtencion');
 
           <View style={estilos.separador} />
 
- <View style={estilos.datoFila}>
-  <Text style={estilos.datoEtiqueta}>ID de atención</Text>
-  <Text style={estilos.datoValor}>
-    {obtenerTexto(item?.atencion_id ?? item?.id, '—')}
-  </Text>
-</View>
-
           <View style={estilos.datoFila}>
-            <Text style={estilos.datoEtiqueta}>Propietario</Text>
-            <Text style={estilos.datoValor}>
-              {obtenerNombrePropietario(item)}
-            </Text>
-          </View>
-
-          <View style={estilos.datoFila}>
-            <Text style={estilos.datoEtiqueta}>Fecha de inicio</Text>
-            <Text style={estilos.datoValor}>
-              {obtenerFecha(item)}
-            </Text>
+            <Text style={estilos.datoEtiqueta}>Atención N.º {obtenerTexto(item?.atencion_id, '—')}</Text>
+            <Text style={estilos.datoValor}>{obtenerFecha(item)}</Text>
           </View>
 
           {!!item?.observaciones && (
-            <View style={estilos.observacionesContenedor}>
-              <Text style={estilos.datoEtiqueta}>
-                Observaciones
-              </Text>
-
-              <Text style={estilos.observacionesTexto}>
-                {item.observaciones}
-              </Text>
-            </View>
+            <Text style={estilos.observacionesTexto} numberOfLines={2}>
+              {item.observaciones}
+            </Text>
           )}
 
           <View style={estilos.tarjetaPie}>
-            <Text style={estilos.verDetalleTexto}>
-              Ver detalle
-            </Text>
+            <Text style={[estilos.verDetalleTexto, estilos.flex]}>Ver detalle</Text>
             <Text style={estilos.flechaDetalle}>›</Text>
           </View>
         </TouchableOpacity>
@@ -461,79 +295,54 @@ router.push('/atenciones/nuevaAtencion');
     [abrirDetalleAtencion]
   );
 
-  const keyExtractor = useCallback((item, indice) => {
-    const id = item?.atencion_id ?? item?.id;
-
-    return id ? String(id) : `atencion-${indice}`;
-  }, []);
+  const etiquetaFiltro = FILTROS.find((f) => f.valor === filtroEstado)?.etiqueta ?? 'Todas';
 
   return (
     <SafeAreaView style={estilos.pantalla}>
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor="#12665E"
-      />
+      <StatusBar barStyle="light-content" backgroundColor="#12665E" />
 
       <EncabezadoPetCare
-        titulo="PetCare"
-        onAbrirMenu={() =>
-          setMenuAbierto((anterior) => !anterior)
-        }
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones' },
+        ]}
       />
 
       <View style={estilos.contenido}>
-        {/* Ruta de navegación. */}
-        <Text style={estilos.migasPan}>
-          Inicio / Atenciones
-        </Text>
-
-        {/* Título y acción en una misma fila. */}
         <View style={estilos.tituloFila}>
           <View style={estilos.tituloIzquierda}>
-            <TouchableOpacity
-              style={estilos.botonVolver}
-              onPress={volver}
-              accessibilityRole="button"
-              accessibilityLabel="Volver"
-            >
-              <Text style={estilos.botonVolverTexto}>‹</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={volver} />
 
             <View style={estilos.tituloTextos}>
-              <Text style={estilos.titulo}>Atenciones</Text>
-              <Text style={estilos.subtitulo}>
-                Gestión y seguimiento de atenciones
+              <Text style={estilos.titulo} numberOfLines={1}>Atenciones</Text>
+              <Text style={estilos.subtitulo} numberOfLines={1}>
+                Busca una atención y abre su detalle
               </Text>
             </View>
           </View>
 
           <TouchableOpacity
             style={estilos.botonNuevaAtencion}
-            onPress={abrirRegistroAtencion}
+            onPress={() => router.push('/atenciones/nuevaAtencion')}
             activeOpacity={0.85}
             accessibilityRole="button"
             accessibilityLabel="Registrar nueva atención"
           >
-            <Text style={estilos.botonNuevaAtencionTexto}>
-              + Nueva atención
-            </Text>
+            <Text style={estilos.botonNuevaAtencionTexto}>+ Nueva atención</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Búsqueda. */}
         <View style={estilos.busquedaContenedor}>
           <Text style={estilos.iconoBusqueda}>⌕</Text>
-
           <TextInput
             style={estilos.campoBusqueda}
             value={busqueda}
             onChangeText={setBusqueda}
-            placeholder="Buscar por mascota, propietario o código..."
+            placeholder="Buscar mascota, historia clínica o propietario..."
             placeholderTextColor="#94A3B8"
             returnKeyType="search"
             accessibilityLabel="Buscar atenciones"
           />
-
           {busqueda.length > 0 && (
             <TouchableOpacity
               onPress={() => setBusqueda('')}
@@ -541,14 +350,11 @@ router.push('/atenciones/nuevaAtencion');
               accessibilityRole="button"
               accessibilityLabel="Limpiar búsqueda"
             >
-              <Text style={estilos.botonLimpiarBusquedaTexto}>
-                ×
-              </Text>
+              <Text style={estilos.botonLimpiarBusquedaTexto}>×</Text>
             </TouchableOpacity>
           )}
         </View>
 
-        {/* Filtros por estado. */}
         <View style={estilos.filtros}>
           {FILTROS.map((filtro) => {
             const seleccionado = filtroEstado === filtro.valor;
@@ -556,11 +362,8 @@ router.push('/atenciones/nuevaAtencion');
             return (
               <TouchableOpacity
                 key={filtro.valor}
-                style={[
-                  estilos.botonFiltro,
-                  seleccionado && estilos.botonFiltroSeleccionado,
-                ]}
-                onPress={() => setFiltroEstado(filtro.valor)}
+                style={[estilos.botonFiltro, seleccionado && estilos.botonFiltroSeleccionado]}
+                onPress={() => cambiarFiltro(filtro.valor)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityState={{ selected: seleccionado }}
@@ -568,9 +371,9 @@ router.push('/atenciones/nuevaAtencion');
                 <Text
                   style={[
                     estilos.botonFiltroTexto,
-                    seleccionado &&
-                      estilos.botonFiltroTextoSeleccionado,
+                    seleccionado && estilos.botonFiltroTextoSeleccionado,
                   ]}
+                  numberOfLines={1}
                 >
                   {filtro.etiqueta}
                 </Text>
@@ -583,50 +386,38 @@ router.push('/atenciones/nuevaAtencion');
           <Text style={estilos.resultadosTexto}>
             {cargando
               ? 'Cargando atenciones...'
-              : `${atencionesFiltradas.length} ${
-                  atencionesFiltradas.length === 1
-                    ? 'atención encontrada'
-                    : 'atenciones encontradas'
-                }`}
+              : `${atencionesFiltradas.length} ${atencionesFiltradas.length === 1 ? 'atención' : 'atenciones'}`}
           </Text>
         </View>
 
         {cargando ? (
           <View style={estilos.estadoContenedor}>
             <ActivityIndicator size="large" color="#12665E" />
-            <Text style={estilos.estadoTexto}>
-              Cargando información...
-            </Text>
+            <Text style={estilos.estadoTexto}>Cargando información...</Text>
           </View>
-        ) : errorCarga && atenciones.length === 0 ? (
+        ) : errorCarga ? (
           <View style={estilos.estadoContenedor}>
             <Text style={estilos.estadoIcono}>!</Text>
-            <Text style={estilos.estadoTitulo}>
-              No se pudieron cargar las atenciones
-            </Text>
-            <Text style={estilos.estadoTexto}>
-              Comprueba tu conexión e inténtalo nuevamente.
-            </Text>
-
+            <Text style={estilos.estadoTitulo}>No se pudo cargar la información</Text>
+            <Text style={estilos.estadoTexto}>Comprueba tu conexión e inténtalo nuevamente.</Text>
             <TouchableOpacity
               style={estilos.botonReintentar}
               onPress={() => cargarAtenciones()}
               activeOpacity={0.85}
             >
-              <Text style={estilos.botonReintentarTexto}>
-                Reintentar
-              </Text>
+              <Text style={estilos.botonReintentarTexto}>Reintentar</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <FlatList
             data={atencionesFiltradas}
-            keyExtractor={keyExtractor}
+            keyExtractor={(item, indice) =>
+              item?.atencion_id ? String(item.atencion_id) : `atencion-${indice}`
+            }
             renderItem={renderizarAtencion}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={
-              atencionesFiltradas.length === 0
-                ? estilos.listaVacia
-                : estilos.listaContenido
+              atencionesFiltradas.length === 0 ? estilos.listaVacia : estilos.listaContenido
             }
             showsVerticalScrollIndicator={false}
             refreshControl={
@@ -640,44 +431,23 @@ router.push('/atenciones/nuevaAtencion');
             ListEmptyComponent={
               <View style={estilos.estadoContenedor}>
                 <Text style={estilos.estadoIcono}>⌕</Text>
-
                 <Text style={estilos.estadoTitulo}>
                   {busqueda.trim()
-                    ? 'No se encontraron resultados'
-                    : 'No hay atenciones para mostrar'}
+                    ? 'No se encontraron atenciones'
+                    : filtroEstado === 'Todas'
+                      ? 'No hay atenciones registradas'
+                      : `No hay atenciones ${etiquetaFiltro.toLowerCase()}`}
                 </Text>
-
                 <Text style={estilos.estadoTexto}>
                   {busqueda.trim()
-                    ? 'Prueba con otro nombre, propietario o código.'
-                    : 'Las atenciones registradas aparecerán aquí.'}
+                    ? 'Prueba con otro nombre, historia clínica o propietario.'
+                    : 'Las atenciones aparecerán aquí.'}
                 </Text>
-
-                {busqueda.trim().length > 0 && (
-                  <TouchableOpacity
-                    style={estilos.botonReintentar}
-                    onPress={() => setBusqueda('')}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={estilos.botonReintentarTexto}>
-                      Limpiar búsqueda
-                    </Text>
-                  </TouchableOpacity>
-                )}
               </View>
             }
           />
         )}
       </View>
-
-      {/* RF02: menú con el nombre y rol del usuario. */}
-      <MenuLateralDerecho
-        visible={menuAbierto}
-        onCerrar={() => setMenuAbierto(false)}
-        nombreUsuario={nombreUsuario}
-        rolUsuario={rolUsuario}
-        onCerrarSesion={cerrarSesion}
-      />
     </SafeAreaView>
   );
 }
@@ -1024,6 +794,43 @@ const estilos = StyleSheet.create({
     borderRadius: 10,
     marginTop: 16,
   },
+
+  flex: { flex: 1 },
+
+  avatarMascota: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#DDF2ED',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  avatarMascotaTexto: { color: '#12665E', fontSize: 18, fontWeight: '800' },
+
+  nombreMascotaLista: { color: '#153A36', fontSize: 16, fontWeight: '800' },
+
+  textoMascota: { color: '#64748B', fontSize: 12, marginTop: 3 },
+
+  resumenMascota: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#E1E9E7',
+    padding: 14,
+    marginBottom: 12,
+  },
+
+  botonVerAtencion: {
+    marginTop: 6,
+    minHeight: 42,
+    borderRadius: 11,
+    backgroundColor: '#12665E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  botonVerAtencionTexto: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
 
   botonReintentarTexto: {
     color: '#FFFFFF',

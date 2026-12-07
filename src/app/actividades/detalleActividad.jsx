@@ -1,4 +1,5 @@
-
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/actividades/detalleActividad.jsx');
 /**
  * ============================================================
  * PETCARE - DETALLE DE ACTIVIDAD
@@ -56,6 +57,7 @@ import {
   verificarAtencionListaParaFinalizar,
   finalizarAtencion,
 } from '../../controllers/actividades/actividadesControlador';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // ============================================================
 // COLORES
@@ -131,7 +133,6 @@ const ETIQUETAS = {
   horario: 'Horario',
   fecha_inicio: 'Fecha de inicio',
   fecha_fin: 'Fecha de finalización',
-  fecha_prevista: 'Fecha prevista',
   proxima_cita: 'Próxima cita',
   motivo: 'Motivo',
   responsable: 'Responsable',
@@ -252,35 +253,6 @@ function fechaSimple(fecha) {
   return valor.toLocaleDateString('es-PE');
 }
 
-/**
- * Comprueba si la fecha prevista corresponde a un día
- * posterior al día actual.
- *
- * Las fechas de hoy o anteriores no se muestran.
- */
-function fechaEsPosteriorAHoy(fecha) {
-  if (!tieneInformacion(fecha)) return false;
-
-  const texto = String(fecha).trim();
-  const coincidencia = texto.match(/^(\d{4})-(\d{2})-(\d{2})/);
-
-  if (!coincidencia) return false;
-
-  const anio = Number(coincidencia[1]);
-  const mes = Number(coincidencia[2]);
-  const dia = Number(coincidencia[3]);
-
-  const fechaEvaluada = new Date(anio, mes - 1, dia);
-  const hoy = new Date();
-
-  hoy.setHours(0, 0, 0, 0);
-  fechaEvaluada.setHours(0, 0, 0, 0);
-
-  return (
-    !Number.isNaN(fechaEvaluada.getTime()) &&
-    fechaEvaluada.getTime() > hoy.getTime()
-  );
-}
 
 function etiquetaCampo(clave) {
   if (ETIQUETAS[clave]) {
@@ -517,7 +489,7 @@ export default function DetalleActividadScreen() {
       try {
         objeto = JSON.parse(valor);
       } catch (error) {
-        console.error('Error interpretando actividad:', error);
+        log.error('Error interpretando actividad:', error);
       }
     }
 
@@ -615,7 +587,6 @@ export default function DetalleActividadScreen() {
   const [guardandoEstado, setGuardandoEstado] = useState(false);
   const [errorEstado, setErrorEstado] = useState('');
 
-  // Confirmación independiente para finalizar la atención.
   const [modalFinalizarAtencion, setModalFinalizarAtencion] = useState(false);
   const [finalizandoAtencion, setFinalizandoAtencion] = useState(false);
   const [errorFinalizarAtencion, setErrorFinalizarAtencion] = useState('');
@@ -626,8 +597,11 @@ export default function DetalleActividadScreen() {
   const [nombreUsuario, setNombreUsuario] = useState('');
   const [rolUsuario, setRolUsuario] = useState('');
 
+  // Estados de eliminación.
   const [modalEliminar, setModalEliminar] = useState(false);
   const [eliminando, setEliminando] = useState(false);
+  const [actividadEliminada, setActividadEliminada] = useState(false);
+  const [modalExitoEliminacion, setModalExitoEliminacion] = useState(false);
 
   // ----------------------------------------------------------
   // PERFIL PARA MENÚ LATERAL
@@ -659,7 +633,7 @@ export default function DetalleActividadScreen() {
       setNombreUsuario(perfil?.nombre_completo || '');
       setRolUsuario(perfil?.rol || '');
     } catch (error) {
-      console.error('Error cargando perfil:', error);
+      log.error('Error cargando perfil:', error);
     }
   }, []);
 
@@ -741,7 +715,7 @@ export default function DetalleActividadScreen() {
 
           setDatosConsulta(datos || null);
         } catch (error) {
-          console.error(
+          log.error(
             'Error actualizando datos clínicos:',
             error
           );
@@ -759,7 +733,7 @@ export default function DetalleActividadScreen() {
         setCargandoConsulta(false);
       }
     } catch (error) {
-      console.error(
+      log.error(
         'Error cargando detalle de actividad:',
         error
       );
@@ -830,7 +804,7 @@ export default function DetalleActividadScreen() {
                 setDatosConsulta(datos || null);
               }
             } catch (error) {
-              console.error(
+              log.error(
                 'Error actualizando datos clínicos:',
                 error
               );
@@ -852,7 +826,7 @@ export default function DetalleActividadScreen() {
             setCargandoConsulta(false);
           }
         } catch (error) {
-          console.error(
+          log.error(
             'Error actualizando detalle de actividad:',
             error
           );
@@ -879,7 +853,7 @@ export default function DetalleActividadScreen() {
   );
 
   // ----------------------------------------------------------
-  // TIPO Y ESTADO: SE CONSERVAN PARA LA LÓGICA INTERNA
+  // TIPO Y ESTADO
   // ----------------------------------------------------------
 
   const esConsulta = esTipo(actividad, 'CONSULTA', 'consulta');
@@ -999,12 +973,6 @@ export default function DetalleActividadScreen() {
     actividad?.fecha_fin ||
     null;
 
-  const fechaPrevista =
-    actividad?.fecha_prevista ||
-    null;
-
-  const mostrarFechaPrevista =
-    fechaEsPosteriorAHoy(fechaPrevista);
 
   // ----------------------------------------------------------
   // DATOS CLÍNICOS DE CONSULTA
@@ -1106,13 +1074,12 @@ export default function DetalleActividadScreen() {
           actividad?.observaciones ??
           ''
         ),
-        fecha_prevista: String(fechaPrevista || '').slice(0, 10),
       },
     });
   }
 
   // ----------------------------------------------------------
-  // ELIMINAR
+  // ELIMINAR ACTIVIDAD
   // ----------------------------------------------------------
 
   async function ejecutarEliminacion() {
@@ -1121,37 +1088,40 @@ export default function DetalleActividadScreen() {
     try {
       setEliminando(true);
 
-      await eliminarActividad(actividadId);
+      const resultado = await eliminarActividad(actividadId);
 
+      if (!resultado) {
+        throw new Error(
+          'No se confirmó la eliminación de la actividad.'
+        );
+      }
+
+      setActividadEliminada(true);
       setModalEliminar(false);
-
-      Alert.alert(
-        'Actividad eliminada',
-        'La actividad se eliminó correctamente. Los registros clínicos relacionados se conservaron.',
-        [{
-          text: 'Aceptar',
-          onPress: () => {
-            router.replace({
-              pathname: '/atenciones/detalleAtencion',
-              params: {
-                atencion_id: String(atencionId),
-                refrescar: String(Date.now()),
-              },
-            });
-          },
-        }]
-      );
+      setModalExitoEliminacion(true);
     } catch (error) {
-      console.error('Error eliminando actividad:', error);
+      log.error('Error eliminando actividad:', error);
 
       Alert.alert(
         'No se pudo eliminar',
         error?.message ||
-        'Ocurrió un error al eliminar la actividad.'
+          'Ocurrió un error al eliminar la actividad.'
       );
     } finally {
       setEliminando(false);
     }
+  }
+
+  function aceptarEliminacion() {
+    setModalExitoEliminacion(false);
+
+    router.replace({
+      pathname: '/atenciones/detalleAtencion',
+      params: {
+        atencion_id: String(atencionId),
+        refrescar: String(Date.now()),
+      },
+    });
   }
 
   // ----------------------------------------------------------
@@ -1201,7 +1171,6 @@ export default function DetalleActividadScreen() {
       setGuardandoEstado(true);
       setErrorEstado('');
 
-      // 1. Guardar el estado de la actividad.
       if (accionEstado === 'Reactivar') {
         await reactivarActividad(actividadId);
       } else {
@@ -1214,10 +1183,8 @@ export default function DetalleActividadScreen() {
         );
       }
 
-      // Cerrar el modal de cambio de estado.
       setModalEstado(false);
 
-      // Actualizar los datos de la actividad.
       if (accionEstado === 'Reactivar') {
         setEstadoActual('Pendiente');
         setMotivoNoRealizada('');
@@ -1229,14 +1196,11 @@ export default function DetalleActividadScreen() {
 
       await cargarDetalleActividad();
 
-      // 2. Reactivar una actividad nunca debe iniciar
-      //    el proceso de finalización de la atención.
+      // Reactivar no inicia la finalización de la atención.
       if (accionEstado === 'Reactivar') {
         return;
       }
 
-      // 3. Verificar si todas las actividades vigentes
-      //    de esta atención ya están atendidas.
       try {
         const verificacion =
           await verificarAtencionListaParaFinalizar(atencionId);
@@ -1246,7 +1210,7 @@ export default function DetalleActividadScreen() {
           setModalFinalizarAtencion(true);
         }
       } catch (errorVerificacion) {
-        console.error(
+        log.error(
           'Error verificando actividades de la atención:',
           errorVerificacion
         );
@@ -1257,7 +1221,7 @@ export default function DetalleActividadScreen() {
         );
       }
     } catch (error) {
-      console.error('Error cambiando estado:', error);
+      log.error('Error cambiando estado:', error);
 
       setErrorEstado(
         error?.message ||
@@ -1272,14 +1236,6 @@ export default function DetalleActividadScreen() {
   // CONFIRMAR FINALIZACIÓN DE ATENCIÓN
   // ----------------------------------------------------------
 
-  /**
-   * Se ejecuta únicamente cuando el usuario confirma
-   * expresamente la finalización de la atención.
-   *
-   * El DAO vuelve a comprobar que todas las actividades
-   * vigentes estén en estado terminal antes de actualizar
-   * atenciones.estado y atenciones.fecha_fin.
-   */
   async function confirmarFinalizacionAtencion() {
     if (!atencionId || finalizandoAtencion) return;
 
@@ -1297,7 +1253,6 @@ export default function DetalleActividadScreen() {
 
       setModalFinalizarAtencion(false);
 
-      // Recuperar el detalle para mostrar el estado actualizado.
       await cargarDetalleActividad();
 
       Alert.alert(
@@ -1317,7 +1272,7 @@ export default function DetalleActividadScreen() {
         }]
       );
     } catch (error) {
-      console.error(
+      log.error(
         'Error finalizando atención:',
         error
       );
@@ -1331,10 +1286,6 @@ export default function DetalleActividadScreen() {
     }
   }
 
-  /**
-   * Cancelar esta confirmación no modifica la atención.
-   * La atención permanece Activa.
-   */
   function cancelarFinalizacionAtencion() {
     if (finalizandoAtencion) return;
 
@@ -1349,40 +1300,22 @@ export default function DetalleActividadScreen() {
   return (
     <SafeAreaView style={estilos.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Detalle de atención', ruta: '/atenciones/detalleAtencion', params: { atencion_id: atencionIdParametro } },
+          { etiqueta: 'Actividad' },
+        ]}
         onAbrirMenu={abrirMenuLateral}
-        onAbrirNotificaciones={() => {}}
       />
 
       <ScrollView
         contentContainerStyle={estilos.contenido}
         showsVerticalScrollIndicator={false}
       >
-        <View style={estilos.migas}>
-          <Pressable onPress={volverAAtencion}>
-            <Text style={estilos.textoMiga}>Atenciones</Text>
-          </Pressable>
-
-          <Text style={estilos.textoMiga}> › </Text>
-
-          <Pressable onPress={volverAAtencion}>
-            <Text style={estilos.textoMiga}>
-              Detalle de atención
-            </Text>
-          </Pressable>
-
-          <Text style={estilos.textoMiga}> › </Text>
-
-          <Text style={estilos.migaActual}>Actividad</Text>
-        </View>
 
         <View style={estilos.encabezadoPagina}>
-          <Pressable
-            style={estilos.botonVolver}
-            onPress={volverAAtencion}
-          >
-            <Text style={estilos.flechaVolver}>‹</Text>
-          </Pressable>
+          <BotonVolver onPress={volverAAtencion} />
 
           <View style={{ flex: 1 }}>
             <Text style={estilos.tituloPagina}>
@@ -1412,7 +1345,7 @@ export default function DetalleActividadScreen() {
           </View>
         )}
 
-        {!actividad ? (
+        {(!actividad || actividadEliminada) ? (
           <View style={estilos.tarjeta}>
             <Text style={estilos.tituloSeccion}>
               Actividad no disponible
@@ -1482,12 +1415,6 @@ export default function DetalleActividadScreen() {
                 valor={fechaLegible(fechaRegistro)}
               />
 
-              {mostrarFechaPrevista && (
-                <Campo
-                  etiqueta="Fecha prevista"
-                  valor={fechaLegible(fechaPrevista)}
-                />
-              )}
 
               <Campo
                 etiqueta="Registrado por"
@@ -1685,30 +1612,28 @@ export default function DetalleActividadScreen() {
               </Seccion>
             )}
 
-            {/* ACTUALIZAR ESTADO */}
+            {/* ESTADO: se actualiza solo desde el módulo Citas
+                (al marcar la cita como Realizada / No realizada). */}
 
             {atencionActiva && pendiente && (
               <Seccion
-                titulo="Actualizar estado"
-                subtitulo="Indica el resultado de esta actividad."
+                titulo="Estado de la actividad"
+                subtitulo="El estado se marca desde Citas o desde «Próximas actividades» en Inicio."
               >
                 <Pressable
                   style={estilos.botonPrincipal}
-                  disabled={guardandoEstado}
-                  onPress={() => abrirCambioEstado('Completada')}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/citas',
+                      params: {
+                        atencion_id: String(atencionId),
+                        actividad_id: String(actividadId),
+                      },
+                    })
+                  }
                 >
                   <Text style={estilos.textoBotonBlanco}>
-                    ✓ Marcar como completada
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={estilos.botonNoRealizada}
-                  disabled={guardandoEstado}
-                  onPress={() => abrirCambioEstado('No realizada')}
-                >
-                  <Text style={estilos.textoBotonRojo}>
-                    Marcar como no realizada
+                    Ir a Citas
                   </Text>
                 </Pressable>
               </Seccion>
@@ -1805,7 +1730,9 @@ export default function DetalleActividadScreen() {
         </Pressable>
       </Modal>
 
-      {/* CONFIRMAR ELIMINACIÓN */}
+      {/* ======================================================
+          CONFIRMAR ELIMINACIÓN
+          ====================================================== */}
 
       <Modal
         visible={modalEliminar}
@@ -1827,7 +1754,7 @@ export default function DetalleActividadScreen() {
 
             <View style={estilos.filaBotones}>
               <Pressable
-                style={estilos.botonCancelar}
+                style={estilos.botonModalUniforme}
                 disabled={eliminando}
                 onPress={() => setModalEliminar(false)}
               >
@@ -1837,7 +1764,10 @@ export default function DetalleActividadScreen() {
               </Pressable>
 
               <Pressable
-                style={estilos.botonEliminar}
+                style={[
+                  estilos.botonModalUniforme,
+                  estilos.botonModalEliminar,
+                ]}
                 disabled={eliminando}
                 onPress={ejecutarEliminacion}
               >
@@ -1854,7 +1784,45 @@ export default function DetalleActividadScreen() {
         </View>
       </Modal>
 
-      {/* CAMBIO DE ESTADO DE ACTIVIDAD */}
+      {/* ======================================================
+          ELIMINACIÓN EXITOSA
+          ====================================================== */}
+
+      <Modal
+        visible={modalExitoEliminacion}
+        transparent
+        animationType="fade"
+        onRequestClose={aceptarEliminacion}
+      >
+        <View style={estilos.fondoModal}>
+          <View style={estilos.modal}>
+            <View style={estilos.iconoConfirmacionFinal}>
+              <Text style={estilos.iconoConfirmacionTexto}>✓</Text>
+            </View>
+
+            <Text style={estilos.tituloModal}>
+              Actividad eliminada
+            </Text>
+
+            <Text style={estilos.textoSecundario}>
+              La actividad se eliminó correctamente. Los registros clínicos relacionados se conservaron.
+            </Text>
+
+            <Pressable
+              style={estilos.botonModalAceptar}
+              onPress={aceptarEliminacion}
+            >
+              <Text style={estilos.textoBotonBlanco}>
+                Aceptar
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ======================================================
+          CAMBIO DE ESTADO DE ACTIVIDAD
+          ====================================================== */}
 
       <Modal
         visible={modalEstado}
@@ -1910,7 +1878,7 @@ export default function DetalleActividadScreen() {
 
             <View style={estilos.filaBotones}>
               <Pressable
-                style={estilos.botonCancelar}
+                style={estilos.botonModalUniforme}
                 disabled={guardandoEstado}
                 onPress={() => setModalEstado(false)}
               >
@@ -1920,7 +1888,10 @@ export default function DetalleActividadScreen() {
               </Pressable>
 
               <Pressable
-                style={estilos.botonPrincipal}
+                style={[
+                  estilos.botonModalUniforme,
+                  estilos.botonModalConfirmar,
+                ]}
                 disabled={
                   guardandoEstado ||
                   (
@@ -1934,7 +1905,9 @@ export default function DetalleActividadScreen() {
                   <ActivityIndicator color={C.blanco} />
                 ) : (
                   <Text style={estilos.textoBotonBlanco}>
-                    Confirmar
+                    {accionEstado === 'Reactivar'
+                      ? 'Reactivar'
+                      : 'Confirmar'}
                   </Text>
                 )}
               </Pressable>
@@ -1943,7 +1916,9 @@ export default function DetalleActividadScreen() {
         </View>
       </Modal>
 
-      {/* CONFIRMACIÓN DE FINALIZACIÓN DE ATENCIÓN */}
+      {/* ======================================================
+          CONFIRMACIÓN DE FINALIZACIÓN DE ATENCIÓN
+          ====================================================== */}
 
       <Modal
         visible={modalFinalizarAtencion}
@@ -1979,7 +1954,7 @@ export default function DetalleActividadScreen() {
 
             <View style={estilos.filaBotones}>
               <Pressable
-                style={estilos.botonCancelar}
+                style={estilos.botonModalUniforme}
                 disabled={finalizandoAtencion}
                 onPress={cancelarFinalizacionAtencion}
               >
@@ -1989,7 +1964,10 @@ export default function DetalleActividadScreen() {
               </Pressable>
 
               <Pressable
-                style={estilos.botonPrincipal}
+                style={[
+                  estilos.botonModalUniforme,
+                  estilos.botonModalConfirmar,
+                ]}
                 disabled={finalizandoAtencion}
                 onPress={confirmarFinalizacionAtencion}
               >
@@ -2018,6 +1996,7 @@ const estilos = StyleSheet.create({
     flex: 1,
     backgroundColor: C.fondo,
   },
+
   contenido: {
     width: '100%',
     maxWidth: 1180,
@@ -2026,26 +2005,31 @@ const estilos = StyleSheet.create({
     paddingTop: 22,
     paddingBottom: 40,
   },
+
   migas: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     marginBottom: 20,
   },
+
   textoMiga: {
     color: C.secundario,
     fontSize: 12,
   },
+
   migaActual: {
     color: C.verde,
     fontSize: 12,
     fontWeight: '800',
   },
+
   encabezadoPagina: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 22,
   },
+
   botonVolver: {
     width: 44,
     height: 44,
@@ -2057,21 +2041,25 @@ const estilos = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 13,
   },
+
   flechaVolver: {
     fontSize: 30,
     color: C.verde,
   },
+
   tituloPagina: {
     color: C.texto,
     fontSize: 24,
     fontWeight: '800',
   },
+
   subtituloPagina: {
     color: C.secundario,
     fontSize: 12,
     marginTop: 5,
     lineHeight: 18,
   },
+
   tarjeta: {
     backgroundColor: C.blanco,
     borderWidth: 1,
@@ -2080,6 +2068,7 @@ const estilos = StyleSheet.create({
     padding: 19,
     marginBottom: 15,
   },
+
   tarjetaPrincipal: {
     backgroundColor: C.blanco,
     borderWidth: 1,
@@ -2088,11 +2077,13 @@ const estilos = StyleSheet.create({
     padding: 19,
     marginBottom: 16,
   },
+
   filaEncabezado: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
+
   iconoActividad: {
     width: 48,
     height: 48,
@@ -2103,11 +2094,13 @@ const estilos = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   iconoActividadTexto: {
     color: C.verde,
     fontSize: 23,
     fontWeight: '900',
   },
+
   etiquetaSuperior: {
     color: C.verde,
     fontSize: 9,
@@ -2115,39 +2108,46 @@ const estilos = StyleSheet.create({
     letterSpacing: 1,
     marginBottom: 4,
   },
+
   tituloActividad: {
     color: C.texto,
     fontSize: 18,
     fontWeight: '800',
   },
+
   textoSecundario: {
     color: C.secundario,
     fontSize: 12,
     lineHeight: 19,
     marginTop: 5,
   },
+
   textoMascota: {
     color: C.verdeOscuro,
     fontSize: 12,
     fontWeight: '800',
     marginTop: 6,
   },
+
   botonMenu: {
     width: 35,
     height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   textoMenu: {
     color: C.texto,
     fontSize: 26,
     fontWeight: '800',
   },
+
   encabezadoSeccion: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 14,
   },
+
   indicadorSeccion: {
     width: 4,
     height: 34,
@@ -2155,34 +2155,40 @@ const estilos = StyleSheet.create({
     backgroundColor: C.verde,
     marginRight: 11,
   },
+
   tituloSeccion: {
     color: C.texto,
     fontSize: 16,
     fontWeight: '800',
   },
+
   subtituloSeccion: {
     color: C.secundario,
     fontSize: 11,
     lineHeight: 17,
     marginTop: 3,
   },
+
   campo: {
     paddingVertical: 11,
     borderBottomWidth: 1,
     borderBottomColor: '#EDF2F0',
   },
+
   etiquetaCampo: {
     color: C.secundario,
     fontSize: 11,
     fontWeight: '600',
     marginBottom: 5,
   },
+
   valorCampo: {
     color: C.texto,
     fontSize: 13,
     lineHeight: 20,
     fontWeight: '700',
   },
+
   tarjetaAsociada: {
     backgroundColor: '#F7FBF9',
     borderWidth: 1,
@@ -2191,6 +2197,7 @@ const estilos = StyleSheet.create({
     padding: 13,
     marginBottom: 12,
   },
+
   encabezadoAsociado: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -2199,17 +2206,20 @@ const estilos = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: C.borde,
   },
+
   tituloAsociado: {
     color: C.verdeOscuro,
     fontSize: 14,
     fontWeight: '800',
     flex: 1,
   },
+
   numeroAsociado: {
     color: C.verde,
     fontSize: 10,
     fontWeight: '800',
   },
+
   aviso: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2217,17 +2227,20 @@ const estilos = StyleSheet.create({
     padding: 13,
     marginBottom: 10,
   },
+
   error: {
     backgroundColor: C.rojo,
     borderRadius: 10,
     padding: 13,
     marginBottom: 12,
   },
+
   textoError: {
     color: C.rojoTexto,
     fontSize: 12,
     lineHeight: 19,
   },
+
   botonPrincipal: {
     backgroundColor: C.verde,
     borderRadius: 10,
@@ -2237,11 +2250,13 @@ const estilos = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 9,
   },
+
   textoBotonBlanco: {
     color: C.blanco,
     fontSize: 12,
     fontWeight: '800',
   },
+
   botonNoRealizada: {
     backgroundColor: C.rojo,
     borderWidth: 1,
@@ -2251,28 +2266,37 @@ const estilos = StyleSheet.create({
     alignItems: 'center',
     marginTop: 9,
   },
+
   textoBotonRojo: {
     color: C.rojoTexto,
     fontSize: 12,
     fontWeight: '800',
   },
+
   avisoFinalizada: {
     backgroundColor: C.naranja,
     borderRadius: 12,
     padding: 14,
     marginBottom: 15,
   },
+
   textoAvisoFinalizada: {
     color: C.naranjaTexto,
     fontSize: 12,
     lineHeight: 19,
   },
+
   pie: {
     textAlign: 'center',
     color: C.secundario,
     fontSize: 11,
     marginTop: 15,
   },
+
+  // ----------------------------------------------------------
+  // MODALES
+  // ----------------------------------------------------------
+
   fondoModal: {
     flex: 1,
     backgroundColor: 'rgba(17,39,36,0.48)',
@@ -2280,6 +2304,7 @@ const estilos = StyleSheet.create({
     alignItems: 'center',
     padding: 20,
   },
+
   modal: {
     width: '100%',
     maxWidth: 440,
@@ -2289,27 +2314,32 @@ const estilos = StyleSheet.create({
     borderWidth: 1,
     borderColor: C.borde,
   },
+
   tituloModal: {
     color: C.texto,
     fontSize: 18,
     fontWeight: '800',
     marginBottom: 10,
   },
+
   opcionModal: {
     paddingVertical: 15,
     borderBottomWidth: 1,
     borderBottomColor: C.borde,
   },
+
   textoOpcion: {
     color: C.texto,
     fontSize: 13,
     fontWeight: '700',
   },
+
   textoOpcionRojo: {
     color: C.rojoTexto,
     fontSize: 13,
     fontWeight: '700',
   },
+
   botonCancelar: {
     flex: 1,
     backgroundColor: '#F3F7F5',
@@ -2318,25 +2348,46 @@ const estilos = StyleSheet.create({
     alignItems: 'center',
     marginTop: 10,
   },
+
   textoCancelar: {
     color: C.texto,
     fontSize: 12,
     fontWeight: '800',
   },
-  botonEliminar: {
-    flex: 1,
-    backgroundColor: C.rojoTexto,
-    borderRadius: 10,
-    paddingVertical: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 10,
-  },
+
   filaBotones: {
     flexDirection: 'row',
     gap: 10,
     marginTop: 14,
   },
+
+  // Ambos botones tienen exactamente el mismo tamaño.
+  botonModalUniforme: {
+    flex: 1,
+    height: 46,
+    borderRadius: 10,
+    backgroundColor: '#F3F7F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  botonModalConfirmar: {
+    backgroundColor: C.verde,
+  },
+
+  botonModalEliminar: {
+    backgroundColor: C.rojoTexto,
+  },
+
+  botonModalAceptar: {
+    height: 46,
+    borderRadius: 10,
+    backgroundColor: C.verde,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
+  },
+
   campoTexto: {
     minHeight: 100,
     borderWidth: 1,
@@ -2348,7 +2399,10 @@ const estilos = StyleSheet.create({
     textAlignVertical: 'top',
   },
 
-  // Modal de confirmación de finalización.
+  // ----------------------------------------------------------
+  // MODAL DE CONFIRMACIÓN DE FINALIZACIÓN
+  // ----------------------------------------------------------
+
   iconoConfirmacionFinal: {
     width: 46,
     height: 46,
@@ -2360,11 +2414,13 @@ const estilos = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 14,
   },
+
   iconoConfirmacionTexto: {
     color: C.verde,
     fontSize: 24,
     fontWeight: '900',
   },
+
   textoPreguntaFinal: {
     color: C.texto,
     fontSize: 13,
@@ -2372,6 +2428,7 @@ const estilos = StyleSheet.create({
     lineHeight: 21,
     marginTop: 13,
   },
+
   errorFinalizar: {
     backgroundColor: C.rojo,
     borderRadius: 10,

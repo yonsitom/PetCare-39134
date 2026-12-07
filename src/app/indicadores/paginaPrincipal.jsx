@@ -1,1110 +1,284 @@
-
 /**
  * ============================================================
- * PETCARE - PANTALLA PRINCIPAL DE INDICADORES
+ * PETCARE - INDICADORES HISTÓRICOS
  * Archivo: src/app/indicadores/paginaPrincipal.jsx
+ * ============================================================
  *
- * RF:
- * - Consultar indicadores.
- * - Filtrar por periodo mediante calendario.
- * - Mostrar estadísticas de PetCare.
- * - Exportar reporte PDF completo.
+ * Vista -> Controlador (cargarIndicadores) -> Servicio -> DAO
+ * (función petcare_obtener_indicadores_v1 de Supabase).
  *
- * Arquitectura:
- * Vista -> Controlador -> DAO -> Supabase RPC
+ * - Filtro por periodo con calendario (funciona también en web)
+ *   y accesos rápidos: este mes, últimos 30 días, este año, todo.
+ * - Resumen con los indicadores clave y secciones con barras de
+ *   distribución y porcentajes.
+ * - Exportar PDF detallado con la solución común
+ *   services/reportes/compartirPDF.js (la misma de Seguimiento).
+ *   Los errores se muestran con el modal propio (ModalMensaje).
  * ============================================================
  */
 
-import React, {
-  useCallback,
-  useEffect,
-  useState,
-} from "react";
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   ActivityIndicator,
-  Alert,
-  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
-} from "react-native";
+} from 'react-native';
 
-import DateTimePicker from "@react-native-community/datetimepicker";
-import { router } from "expo-router";
+import { router } from 'expo-router';
 
-import * as Print from "expo-print";
-import * as Sharing from "expo-sharing";
+import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
+import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
+import CampoFecha, { formatearFechaCorta } from '../../components/comunes/CampoFecha';
 
-import EncabezadoPetCare from "../../components/layout/EncabezadoPetCare";
-import MenuLateralDerecho from "../../components/layout/MenuLateralDerecho";
-
+import { cargarIndicadores } from '../../controllers/indicadores/indicadoresControlador';
+import { compartirPDF } from '../../services/reportes/compartirPDF';
+import { useModalMensaje } from '../../components/comunes/ModalMensaje';
 import {
-  cargarIndicadores,
-} from "../../controllers/indicadores/indicadoresControlador";
+  calcularResumen,
+  entradasDesglose,
+  generarHTMLIndicadores,
+} from '../../utils/pdf/plantillaIndicadores';
+import { fechaHoyISO } from '../../utils/agendaCitas';
 
-// ============================================================
-// FUNCIONES AUXILIARES
-// ============================================================
-
-const numero = (valor) => {
-  const resultado = Number(valor ?? 0);
-  return Number.isFinite(resultado) ? resultado : 0;
+const C = {
+  primario: '#12665E',
+  claro: '#E8F5F1',
+  fondo: '#F4F7F7',
+  titulo: '#153A36',
+  texto: '#203432',
+  secundario: '#64748B',
+  borde: '#E1E9E7',
+  verde: '#15803D',
+  ambar: '#B45309',
+  rojo: '#B42318',
+  gris: '#94A3B8',
 };
 
-const fechaLocalISO = (fecha) => {
-  const anio = fecha.getFullYear();
-  const mes = String(fecha.getMonth() + 1).padStart(2, "0");
-  const dia = String(fecha.getDate()).padStart(2, "0");
+// Paleta para las barras de distribución (tonos de la app).
+const PALETA = ['#12665E', '#2A9D8F', '#5FB3A6', '#B45309', '#64748B', '#8E6BBE', '#B42318'];
 
-  return `${anio}-${mes}-${dia}`;
+const num = (valor) => {
+  const n = Number(valor ?? 0);
+  return Number.isFinite(n) ? n : 0;
 };
 
-const convertirFecha = (valor) => {
-  if (!valor) return new Date();
-
-  const partes = String(valor).split("-");
-
-  if (partes.length !== 3) return new Date();
-
-  const fecha = new Date(
-    Number(partes[0]),
-    Number(partes[1]) - 1,
-    Number(partes[2])
-  );
-
-  return Number.isNaN(fecha.getTime()) ? new Date() : fecha;
-};
-
-const formatearFecha = (fecha) => {
-  if (!fecha) return "Sin límite";
-
-  const partes = String(fecha).split("-");
-
-  if (partes.length !== 3) return fecha;
-
-  return `${partes[2]}/${partes[1]}/${partes[0]}`;
-};
-
-const obtenerEntradas = (objeto) => {
-  if (!objeto) return [];
-
-  if (Array.isArray(objeto)) {
-    return objeto.map((item, indice) => {
-      if (typeof item === "object" && item !== null) {
-        return [
-          item.nombre ||
-            item.rol ||
-            item.estado ||
-            item.tipo ||
-            item.especie ||
-            `Elemento ${indice + 1}`,
-          numero(item.total ?? item.cantidad ?? item.valor),
-        ];
-      }
-
-      return [`Elemento ${indice + 1}`, numero(item)];
-    });
-  }
-
-  if (typeof objeto === "object") {
-    return Object.entries(objeto).map(([clave, valor]) => [
-      clave,
-      numero(valor),
-    ]);
-  }
-
-  return [];
-};
-
-const capitalizar = (texto) => {
-  if (!texto) return "";
-
-  return String(texto)
-    .replace(/_/g, " ")
-    .toLowerCase()
-    .replace(/\b\w/g, (letra) => letra.toUpperCase());
-};
-
-const escaparHTML = (valor) => {
-  return String(valor ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-};
-
-const fechaGeneracion = () => {
-  return new Date().toLocaleString("es-PE", {
-    dateStyle: "long",
-    timeStyle: "short",
-  });
-};
-
-// ============================================================
-// GENERACIÓN DEL REPORTE HTML PARA PDF
-// ============================================================
-
-const generarHTMLIndicadores = (datos, fechaInicio, fechaFin) => {
-  const atenciones = datos?.atenciones || {};
-  const actividades = datos?.actividades || {};
-  const seguimiento = datos?.seguimiento || {};
-  const mascotas = datos?.mascotas || {};
-  const usuarios = datos?.usuarios || {};
-
-  const inicio = datos?.filtros?.fecha_inicio || fechaInicio;
-  const fin = datos?.filtros?.fecha_fin || fechaFin;
-
-  const crearTarjetas = (elementos) => `
-    <div class="tarjetas">
-      ${elementos.map(([titulo, valor]) => `
-        <div class="tarjeta">
-          <div class="tarjeta-titulo">${escaparHTML(titulo)}</div>
-          <div class="tarjeta-valor">${numero(valor)}</div>
-        </div>
-      `).join("")}
-    </div>
-  `;
-
-  const crearTabla = (titulo, objeto) => {
-    const entradas = obtenerEntradas(objeto);
-
-    const filas = entradas.length
-      ? entradas.map(([etiqueta, valor]) => `
-          <tr>
-            <td>${escaparHTML(capitalizar(etiqueta))}</td>
-            <td class="numero">${numero(valor)}</td>
-          </tr>
-        `).join("")
-      : `
-          <tr>
-            <td colspan="2" class="sin-datos">
-              No hay datos registrados para esta categoría.
-            </td>
-          </tr>
-        `;
-
-    return `
-      <div class="bloque-tabla">
-        <h3>${escaparHTML(titulo)}</h3>
-        <table>
-          <thead>
-            <tr>
-              <th>Descripción</th>
-              <th class="numero">Cantidad</th>
-            </tr>
-          </thead>
-          <tbody>${filas}</tbody>
-          <tfoot>
-            <tr>
-              <td>Total de registros mostrados</td>
-              <td class="numero">
-                ${entradas.reduce((total, entrada) => total + numero(entrada[1]), 0)}
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    `;
-  };
-
-  const encabezadoPagina = (numeroPagina, titulo, descripcion) => `
-    <div class="encabezado-pagina">
-      <div class="marca-pequena">PETCARE</div>
-      <div class="texto-marca">Centro Veterinario del Sur E.I.R.L.</div>
-      <div class="numero-pagina">SECCIÓN ${numeroPagina}</div>
-      <h1>${escaparHTML(titulo)}</h1>
-      <p>${escaparHTML(descripcion)}</p>
-    </div>
-  `;
-
-  const portada = `
-    <section class="pagina portada">
-      <div class="portada-superior">
-        <div class="marca-portada">PETCARE</div>
-        <div class="linea-portada"></div>
-        <p class="submarca-portada">
-          CENTRO VETERINARIO DEL SUR E.I.R.L.
-        </p>
-      </div>
-
-      <div class="portada-contenido">
-        <div class="etiqueta-documento">INFORME ESTADÍSTICO</div>
-        <h1>Reporte de indicadores</h1>
-
-        <p class="descripcion-portada">
-          Resumen de la gestión veterinaria y seguimiento
-          de las actividades registradas en el sistema PetCare.
-        </p>
-
-        <div class="datos-portada">
-          <div class="dato-portada">
-            <span>Periodo consultado</span>
-            <strong>
-              ${escaparHTML(formatearFecha(inicio))}
-              al
-              ${escaparHTML(formatearFecha(fin))}
-            </strong>
-          </div>
-
-          <div class="dato-portada">
-            <span>Fecha de generación</span>
-            <strong>${escaparHTML(fechaGeneracion())}</strong>
-          </div>
-
-          <div class="dato-portada">
-            <span>Sistema</span>
-            <strong>PetCare - Seguimiento veterinario</strong>
-          </div>
-        </div>
-      </div>
-
-      <div class="pie-portada">
-        DOCUMENTO GENERADO DESDE EL SISTEMA PETCARE
-      </div>
-    </section>
-  `;
-
-  const resumen = `
-    <section class="pagina">
-      ${encabezadoPagina(
-        "01",
-        "Resumen general",
-        "Vista consolidada de los principales indicadores del sistema."
-      )}
-
-      <div class="resumen-introduccion">
-        Este resumen presenta las cifras generales de las
-        atenciones veterinarias, actividades, seguimiento,
-        mascotas y usuarios registrados.
-      </div>
-
-      <h2>Indicadores principales</h2>
-
-      ${crearTarjetas([
-        ["Total de atenciones", atenciones.total],
-        ["Total de actividades", actividades.total],
-        ["Actividades pendientes", actividades.pendientes],
-        ["Mascotas registradas", mascotas.total],
-        ["Usuarios registrados", usuarios.total],
-        ["Actividades vencidas", seguimiento.vencidas],
-      ])}
-
-      <h2>Estado de la gestión</h2>
-
-      <table>
-        <thead>
-          <tr>
-            <th>Área</th>
-            <th>Indicador</th>
-            <th class="numero">Cantidad</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td>Atenciones</td><td>Activas</td><td class="numero">${numero(atenciones.activas)}</td></tr>
-          <tr><td>Atenciones</td><td>Finalizadas</td><td class="numero">${numero(atenciones.finalizadas)}</td></tr>
-          <tr><td>Actividades</td><td>Completadas</td><td class="numero">${numero(actividades.completadas)}</td></tr>
-          <tr><td>Actividades</td><td>No realizadas</td><td class="numero">${numero(actividades.no_realizadas)}</td></tr>
-          <tr><td>Seguimiento</td><td>Por vencer</td><td class="numero">${numero(seguimiento.por_vencer)}</td></tr>
-          <tr><td>Mascotas</td><td>Activas</td><td class="numero">${numero(mascotas.activas)}</td></tr>
-          <tr><td>Usuarios</td><td>Activos</td><td class="numero">${numero(usuarios.activos)}</td></tr>
-        </tbody>
-      </table>
-
-      <div class="nota">
-        Los valores corresponden a la información devuelta
-        por la consulta de indicadores de PetCare.
-      </div>
-    </section>
-  `;
-
-  const paginaAtenciones = `
-    <section class="pagina">
-      ${encabezadoPagina(
-        "02",
-        "Atenciones veterinarias",
-        "Resumen de las atenciones registradas en el sistema."
-      )}
-
-      ${crearTarjetas([
-        ["Total de atenciones", atenciones.total],
-        ["Atenciones activas", atenciones.activas],
-        ["Atenciones finalizadas", atenciones.finalizadas],
-      ])}
-
-      ${crearTabla("Distribución de atenciones por estado", atenciones.por_estado)}
-    </section>
-  `;
-
-  const paginaActividades = `
-    <section class="pagina">
-      ${encabezadoPagina(
-        "03",
-        "Actividades",
-        "Estado de las actividades realizadas y programadas."
-      )}
-
-      ${crearTarjetas([
-        ["Total de actividades", actividades.total],
-        ["Pendientes", actividades.pendientes],
-        ["Completadas", actividades.completadas],
-        ["No realizadas", actividades.no_realizadas],
-      ])}
-
-      ${crearTabla("Actividades por estado", actividades.por_estado)}
-      ${crearTabla("Actividades por tipo", actividades.por_tipo)}
-    </section>
-  `;
-
-  const paginaSeguimiento = `
-    <section class="pagina">
-      ${encabezadoPagina(
-        "04",
-        "Seguimiento",
-        "Control del cumplimiento y estado de las actividades."
-      )}
-
-      ${crearTarjetas([
-        ["Pendientes", seguimiento.pendientes],
-        ["Completadas", seguimiento.completadas],
-        ["No realizadas", seguimiento.no_realizadas],
-        ["Vencidas", seguimiento.vencidas],
-        ["Por vencer", seguimiento.por_vencer],
-      ])}
-
-      <div class="bloque-informativo">
-        <h3>Resumen del seguimiento</h3>
-        <p>Las actividades pendientes representan tareas que todavía requieren atención.</p>
-        <p>Las actividades completadas corresponden a tareas registradas como realizadas.</p>
-        <p>Las actividades no realizadas corresponden a tareas que no llegaron a ejecutarse.</p>
-        <p>Las actividades vencidas y por vencer permiten identificar tareas que requieren atención según su fecha prevista.</p>
-      </div>
-    </section>
-  `;
-
-  const paginaMascotas = `
-    <section class="pagina">
-      ${encabezadoPagina(
-        "05",
-        "Mascotas",
-        "Resumen de las mascotas registradas en PetCare."
-      )}
-
-      ${crearTarjetas([
-        ["Total de mascotas", mascotas.total],
-        ["Mascotas activas", mascotas.activas],
-        ["Mascotas inactivas", mascotas.inactivas],
-      ])}
-
-      ${crearTabla("Distribución de mascotas por especie", mascotas.por_especie)}
-    </section>
-  `;
-
-  const paginaUsuarios = `
-    <section class="pagina">
-      ${encabezadoPagina(
-        "06",
-        "Usuarios",
-        "Resumen de las cuentas registradas en el sistema."
-      )}
-
-      ${crearTarjetas([
-        ["Total de usuarios", usuarios.total],
-        ["Usuarios activos", usuarios.activos],
-        ["Usuarios inactivos", usuarios.inactivos],
-        ["Administradores", usuarios.administradores],
-        ["Asistentes", usuarios.asistentes],
-      ])}
-
-      ${crearTabla("Distribución de usuarios por rol", usuarios.por_rol)}
-    </section>
-  `;
-
-  return `
-    <!DOCTYPE html>
-    <html lang="es">
-      <head>
-        <meta charset="UTF-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <title>Reporte de indicadores - PetCare</title>
-
-        <style>
-          * { box-sizing: border-box; }
-
-          @page {
-            size: A4;
-            margin: 15mm 14mm 17mm;
-          }
-
-          body {
-            margin: 0;
-            padding: 0;
-            background: #ffffff;
-            color: #263849;
-            font-family: Arial, Helvetica, sans-serif;
-            font-size: 12px;
-            line-height: 1.5;
-          }
-
-          .pagina {
-            width: 100%;
-            min-height: 255mm;
-            position: relative;
-            page-break-after: always;
-            break-after: page;
-            padding: 0;
-          }
-
-          .pagina:last-child {
-            page-break-after: auto;
-            break-after: auto;
-          }
-
-          .portada {
-            min-height: 255mm;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-          }
-
-          .portada-superior { padding-top: 30mm; }
-
-          .marca-portada {
-            color: #1769aa;
-            font-size: 38px;
-            font-weight: 900;
-            letter-spacing: 4px;
-          }
-
-          .linea-portada {
-            width: 100%;
-            height: 5px;
-            background: #1976d2;
-            margin: 12px 0;
-          }
-
-          .submarca-portada {
-            color: #64748b;
-            font-size: 11px;
-            letter-spacing: 2px;
-            font-weight: bold;
-          }
-
-          .portada-contenido {
-            margin-top: 20mm;
-            margin-bottom: 35mm;
-          }
-
-          .etiqueta-documento {
-            display: inline-block;
-            background: #e8f1fa;
-            color: #1769aa;
-            padding: 7px 12px;
-            font-size: 10px;
-            font-weight: bold;
-            letter-spacing: 1px;
-            margin-bottom: 20px;
-          }
-
-          .portada h1 {
-            color: #17324d;
-            font-size: 34px;
-            line-height: 1.2;
-            margin: 0 0 15px;
-          }
-
-          .descripcion-portada {
-            color: #64748b;
-            font-size: 15px;
-            max-width: 440px;
-            line-height: 1.7;
-          }
-
-          .datos-portada {
-            margin-top: 35px;
-            border-top: 1px solid #dce5ef;
-          }
-
-          .dato-portada {
-            padding: 13px 0;
-            border-bottom: 1px solid #dce5ef;
-          }
-
-          .dato-portada span {
-            display: block;
-            color: #718096;
-            font-size: 10px;
-            margin-bottom: 3px;
-          }
-
-          .dato-portada strong {
-            color: #263849;
-            font-size: 12px;
-          }
-
-          .pie-portada {
-            border-top: 2px solid #1976d2;
-            padding-top: 12px;
-            color: #718096;
-            font-size: 9px;
-            letter-spacing: 1px;
-          }
-
-          .encabezado-pagina {
-            border-bottom: 2px solid #1976d2;
-            padding-bottom: 15px;
-            margin-bottom: 22px;
-          }
-
-          .marca-pequena {
-            color: #1976d2;
-            font-size: 19px;
-            font-weight: 900;
-            letter-spacing: 2px;
-          }
-
-          .texto-marca {
-            color: #718096;
-            font-size: 9px;
-          }
-
-          .numero-pagina {
-            float: right;
-            color: #718096;
-            font-size: 9px;
-            font-weight: bold;
-            margin-top: -25px;
-          }
-
-          .encabezado-pagina h1 {
-            color: #17324d;
-            font-size: 24px;
-            margin: 20px 0 4px;
-          }
-
-          .encabezado-pagina p {
-            color: #718096;
-            font-size: 11px;
-            margin: 0;
-          }
-
-          .resumen-introduccion {
-            background: #f1f6fb;
-            border-left: 4px solid #1976d2;
-            padding: 13px;
-            margin-bottom: 22px;
-            color: #526579;
-            line-height: 1.7;
-          }
-
-          h2 {
-            color: #17324d;
-            font-size: 15px;
-            margin: 24px 0 12px;
-            padding-bottom: 7px;
-            border-bottom: 1px solid #dce5ef;
-          }
-
-          h3 {
-            color: #34495e;
-            font-size: 12px;
-            margin: 20px 0 10px;
-          }
-
-          .tarjetas {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 10px;
-            margin: 15px 0 22px;
-          }
-
-          .tarjeta {
-            border: 1px solid #dce5ef;
-            border-left: 4px solid #1976d2;
-            border-radius: 5px;
-            padding: 12px;
-            min-height: 68px;
-            break-inside: avoid;
-          }
-
-          .tarjeta-titulo {
-            color: #64748b;
-            font-size: 10px;
-            margin-bottom: 5px;
-          }
-
-          .tarjeta-valor {
-            color: #17324d;
-            font-size: 23px;
-            font-weight: bold;
-          }
-
-          .bloque-tabla {
-            margin-top: 18px;
-            break-inside: avoid;
-          }
-
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            font-size: 10px;
-          }
-
-          thead { display: table-header-group; }
-          tr { break-inside: avoid; }
-
-          th {
-            background: #eaf1f8;
-            color: #34495e;
-            text-align: left;
-            font-weight: bold;
-          }
-
-          th, td {
-            border: 1px solid #dce5ef;
-            padding: 9px 10px;
-          }
-
-          tbody tr:nth-child(even) { background: #f8fafc; }
-
-          .numero {
-            text-align: right;
-            width: 105px;
-            font-weight: bold;
-          }
-
-          tfoot {
-            background: #f1f6fb;
-            font-weight: bold;
-          }
-
-          .sin-datos {
-            color: #718096;
-            text-align: center;
-            padding: 15px;
-          }
-
-          .nota {
-            background: #f1f6fb;
-            color: #526579;
-            border-radius: 5px;
-            padding: 12px;
-            margin-top: 25px;
-            font-size: 10px;
-          }
-
-          .bloque-informativo {
-            border: 1px solid #dce5ef;
-            border-radius: 6px;
-            padding: 15px;
-            margin-top: 25px;
-          }
-
-          .bloque-informativo h3 { margin-top: 0; }
-
-          .bloque-informativo p {
-            color: #526579;
-            font-size: 11px;
-            line-height: 1.7;
-            border-bottom: 1px solid #edf1f5;
-            padding-bottom: 8px;
-          }
-
-          @media screen {
-            body {
-              background: #e8edf3;
-              padding: 20px;
-            }
-
-            .pagina {
-              background: #ffffff;
-              max-width: 210mm;
-              min-height: 297mm;
-              margin: 0 auto 20px;
-              padding: 20mm 18mm;
-              box-shadow: 0 2px 12px rgba(0,0,0,0.10);
-            }
-          }
-
-          @media print {
-            body {
-              background: #ffffff;
-              padding: 0;
-            }
-
-            .pagina {
-              min-height: 255mm;
-              margin: 0;
-              box-shadow: none;
-            }
-
-            .tarjeta,
-            .bloque-tabla,
-            .bloque-informativo {
-              break-inside: avoid;
-            }
-
-            * {
-              -webkit-print-color-adjust: exact !important;
-              print-color-adjust: exact !important;
-            }
-          }
-        </style>
-      </head>
-
-      <body>
-        ${portada}
-        ${resumen}
-        ${paginaAtenciones}
-        ${paginaActividades}
-        ${paginaSeguimiento}
-        ${paginaMascotas}
-        ${paginaUsuarios}
-      </body>
-    </html>
-  `;
-};
-
-// ============================================================
-// COMPONENTES DE PRESENTACIÓN
-// ============================================================
-
-function TarjetaIndicador({
-  titulo,
-  valor,
-  descripcion,
-  icono,
-  color,
-}) {
+const etiqueta = (clave) =>
+  String(clave ?? '')
+    .replace(/_/g, ' ')
+    .replace(/^\w/, (l) => l.toUpperCase());
+
+function rangoRapido(tipo) {
+  const hoy = new Date();
+  const iso = (d) => fechaHoyISO(d);
+
+  if (tipo === 'mes') return [iso(new Date(hoy.getFullYear(), hoy.getMonth(), 1)), iso(hoy)];
+  if (tipo === '30') return [iso(new Date(hoy.getTime() - 29 * 86400000)), iso(hoy)];
+  if (tipo === 'anio') return [iso(new Date(hoy.getFullYear(), 0, 1)), iso(hoy)];
+
+  return ['', ''];
+}
+
+// ------------------------------------------------------------
+// Componentes de presentación
+// ------------------------------------------------------------
+
+function Kpi({ titulo, valor, detalle, color = C.primario }) {
   return (
-    <View style={[styles.tarjetaIndicador, { borderLeftColor: color }]}>
-      <View style={styles.tarjetaEncabezado}>
-        <Text style={styles.tarjetaIcono}>{icono}</Text>
-        <Text style={styles.tarjetaTitulo}>{titulo}</Text>
-      </View>
-
-      <Text style={styles.tarjetaValor}>{numero(valor)}</Text>
-
-      {!!descripcion && (
-        <Text style={styles.tarjetaDescripcion}>{descripcion}</Text>
-      )}
+    <View style={styles.kpi}>
+      <Text style={styles.kpiTitulo}>{titulo}</Text>
+      <Text style={[styles.kpiValor, { color }]}>{valor}</Text>
+      {detalle ? <Text style={styles.kpiDetalle}>{detalle}</Text> : null}
     </View>
   );
 }
 
-function SeccionIndicadores({ titulo, descripcion, children }) {
+function Metricas({ elementos }) {
   return (
-    <View style={styles.seccion}>
-      <View style={styles.seccionEncabezado}>
-        <Text style={styles.seccionTitulo}>{titulo}</Text>
-
-        {!!descripcion && (
-          <Text style={styles.seccionDescripcion}>{descripcion}</Text>
-        )}
-      </View>
-
-      {children}
-    </View>
-  );
-}
-
-function BarraIndicador({ etiqueta, valor, total, color }) {
-  const cantidad = numero(valor);
-  const cantidadTotal = numero(total);
-
-  const porcentaje =
-    cantidadTotal > 0
-      ? Math.min((cantidad / cantidadTotal) * 100, 100)
-      : 0;
-
-  return (
-    <View style={styles.barraContenedor}>
-      <View style={styles.barraInformacion}>
-        <Text style={styles.barraEtiqueta}>
-          {capitalizar(etiqueta)}
-        </Text>
-
-        <Text style={styles.barraValor}>{cantidad}</Text>
-      </View>
-
-      <View style={styles.barraFondo}>
-        <View
-          style={[
-            styles.barraProgreso,
-            {
-              width: `${porcentaje}%`,
-              backgroundColor: color,
-            },
-          ]}
-        />
-      </View>
-    </View>
-  );
-}
-
-function DesgloseIndicadores({ titulo, datos, color }) {
-  const entradas = obtenerEntradas(datos);
-
-  if (entradas.length === 0) {
-    return (
-      <View style={styles.sinDesglose}>
-        <Text style={styles.textoSinDesglose}>
-          No hay datos disponibles para esta categoría.
-        </Text>
-      </View>
-    );
-  }
-
-  const total = entradas.reduce(
-    (acumulado, entrada) => acumulado + numero(entrada[1]),
-    0
-  );
-
-  return (
-    <View style={styles.desglose}>
-      <Text style={styles.desgloseTitulo}>{titulo}</Text>
-
-      {entradas.map(([etiqueta, valor], indice) => (
-        <BarraIndicador
-          key={`${etiqueta}-${indice}`}
-          etiqueta={etiqueta}
-          valor={valor}
-          total={total}
-          color={color}
-        />
+    <View style={styles.metricas}>
+      {elementos.map(([titulo, valor, color]) => (
+        <View key={titulo} style={styles.metrica}>
+          <Text style={[styles.metricaValor, color && { color }]}>
+            {num(valor).toLocaleString('es-PE')}
+          </Text>
+          <Text style={styles.metricaTitulo}>{titulo}</Text>
+        </View>
       ))}
     </View>
   );
 }
 
-// ============================================================
-// PANTALLA PRINCIPAL
-// ============================================================
+function Distribucion({ titulo, datos }) {
+  const filas = entradasDesglose(datos).sort((a, b) => b[1] - a[1]);
+  const total = filas.reduce((s, [, v]) => s + v, 0);
 
-export default function PaginaPrincipalIndicadores() {
+  if (filas.length === 0) return null;
+
+  return (
+    <View style={styles.distribucion}>
+      <Text style={styles.distribucionTitulo}>{titulo}</Text>
+
+      {/* Barra apilada */}
+      <View style={styles.barraApilada}>
+        {filas.map(([nombre, valor], i) =>
+          valor > 0 ? (
+            <View
+              key={nombre}
+              style={{ flex: valor, backgroundColor: PALETA[i % PALETA.length] }}
+            />
+          ) : null
+        )}
+      </View>
+
+      {filas.map(([nombre, valor], i) => (
+        <View key={nombre} style={styles.filaDistribucion}>
+          <View style={[styles.punto, { backgroundColor: PALETA[i % PALETA.length] }]} />
+          <Text style={styles.nombreDistribucion} numberOfLines={1}>
+            {etiqueta(nombre)}
+          </Text>
+          <Text style={styles.valorDistribucion}>{valor.toLocaleString('es-PE')}</Text>
+          <Text style={styles.porcentaje}>
+            {total ? `${Math.round((valor / total) * 100)} %` : '—'}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function Seccion({ titulo, descripcion, children }) {
+  return (
+    <View style={styles.seccion}>
+      <Text style={styles.seccionTitulo}>{titulo}</Text>
+      {descripcion ? <Text style={styles.seccionDescripcion}>{descripcion}</Text> : null}
+      {children}
+    </View>
+  );
+}
+
+// ------------------------------------------------------------
+// Pantalla
+// ------------------------------------------------------------
+
+export default function IndicadoresHistoricos() {
   const [datos, setDatos] = useState(null);
-
-  const [fechaInicio, setFechaInicio] = useState("");
-  const [fechaFin, setFechaFin] = useState("");
-
+  const [fechaInicio, setFechaInicio] = useState('');
+  const [fechaFin, setFechaFin] = useState('');
+  const [rangoActivo, setRangoActivo] = useState('todo');
   const [menuVisible, setMenuVisible] = useState(false);
-
-  const [mostrarCalendario, setMostrarCalendario] = useState(false);
-  const [campoFechaActivo, setCampoFechaActivo] = useState(null);
-
   const [cargando, setCargando] = useState(true);
   const [actualizando, setActualizando] = useState(false);
-  const [exportandoPDF, setExportandoPDF] = useState(false);
-  const [error, setError] = useState("");
+  const [exportando, setExportando] = useState(false);
+  const [error, setError] = useState('');
+  const { mostrar: mostrarMensaje, modal: modalMensaje } = useModalMensaje();
 
-  // ----------------------------------------------------------
-  // CARGAR INDICADORES
-  // ----------------------------------------------------------
+  const avisar = (titulo, mensaje) =>
+    mostrarMensaje({ variante: 'error', titulo, mensaje });
 
-  const consultarDatos = useCallback(
-    async (mostrarCarga = true) => {
-      if (mostrarCarga) {
-        setCargando(true);
-      } else {
-        setActualizando(true);
-      }
+  const consultarDatos = useCallback(async (desde, hasta, mostrarCarga = true) => {
+    if (mostrarCarga) setCargando(true);
+    else setActualizando(true);
 
-      setError("");
+    setError('');
 
-      try {
-        const resultado = await cargarIndicadores({
-          fechaInicio: fechaInicio.trim() || null,
-          fechaFin: fechaFin.trim() || null,
-        });
+    try {
+      const resultado = await cargarIndicadores({
+        fechaInicio: desde || null,
+        fechaFin: hasta || null,
+      });
 
-        if (!resultado.correcto) {
-          setDatos(null);
-          setError(
-            resultado.mensaje ||
-              "No fue posible cargar los indicadores."
-          );
-          return;
-        }
-
-        setDatos(resultado.datos);
-      } catch (e) {
-        console.error("Error al cargar indicadores:", e);
-
+      if (!resultado?.correcto) {
         setDatos(null);
-        setError(
-          e?.message ||
-            "Ocurrió un error al consultar los indicadores."
-        );
-      } finally {
-        setCargando(false);
-        setActualizando(false);
+        setError(resultado?.mensaje || 'No fue posible cargar los indicadores.');
+        return;
       }
-    },
-    [fechaInicio, fechaFin]
-  );
 
-  useEffect(() => {
-    consultarDatos(true);
+      setDatos(resultado.datos);
+    } catch (e) {
+      setDatos(null);
+      setError(e?.message || 'Ocurrió un error al consultar los indicadores.');
+    } finally {
+      setCargando(false);
+      setActualizando(false);
+    }
   }, []);
 
-  // ----------------------------------------------------------
-  // CALENDARIO
-  // ----------------------------------------------------------
+  useEffect(() => {
+    consultarDatos('', '', true);
+  }, [consultarDatos]);
 
-  const abrirCalendario = (campo) => {
-    setCampoFechaActivo(campo);
-    setMostrarCalendario(true);
-  };
+  function elegirRapido(tipo) {
+    const [desde, hasta] = rangoRapido(tipo);
+    setFechaInicio(desde);
+    setFechaFin(hasta);
+    setRangoActivo(tipo);
+    consultarDatos(desde, hasta, true);
+  }
 
-  const seleccionarFecha = (evento, fechaSeleccionada) => {
-    setMostrarCalendario(false);
-
-    if (evento?.type === "dismissed" || !fechaSeleccionada) {
-      return;
-    }
-
-    const fechaISO = fechaLocalISO(fechaSeleccionada);
-
-    if (campoFechaActivo === "inicio") {
-      setFechaInicio(fechaISO);
-    } else if (campoFechaActivo === "fin") {
-      setFechaFin(fechaISO);
-    }
-
-    setCampoFechaActivo(null);
-  };
-
-  // ----------------------------------------------------------
-  // FILTROS
-  // ----------------------------------------------------------
-
-  const aplicarFiltros = () => {
+  function aplicarFiltros() {
     if (fechaInicio && fechaFin && fechaInicio > fechaFin) {
-      Alert.alert(
-        "Periodo inválido",
-        "La fecha de inicio no puede ser posterior a la fecha de fin."
-      );
+      avisar('Periodo inválido', 'La fecha de inicio no puede ser posterior a la fecha de fin.');
       return;
     }
 
-    consultarDatos(true);
-  };
+    setRangoActivo('personalizado');
+    consultarDatos(fechaInicio, fechaFin, true);
+  }
 
-  const limpiarFiltros = () => {
-    setFechaInicio("");
-    setFechaFin("");
-  };
-
-  // ----------------------------------------------------------
-  // EXPORTAR PDF
-  // ----------------------------------------------------------
-
-  const exportarPDF = async () => {
+  async function exportarPDF() {
     if (!datos) {
-      Alert.alert(
-        "Sin información",
-        "Primero debes cargar los indicadores."
-      );
+      avisar('Sin información', 'Primero deben cargarse los indicadores.');
       return;
     }
 
     try {
-      setExportandoPDF(true);
+      setExportando(true);
 
-      const html = generarHTMLIndicadores(
-        datos,
-        fechaInicio,
-        fechaFin
-      );
+      const html = generarHTMLIndicadores(datos, { fechaInicio, fechaFin });
 
-      if (Platform.OS === "web") {
-        const ventana = window.open("", "_blank");
-
-        if (!ventana) {
-          throw new Error(
-            "El navegador bloqueó la ventana del reporte. Permite las ventanas emergentes e inténtalo nuevamente."
-          );
-        }
-
-        ventana.document.open();
-        ventana.document.write(html);
-        ventana.document.close();
-        ventana.focus();
-
-        ventana.onload = () => {
-          ventana.focus();
-          ventana.print();
-        };
-
-        return;
-      }
-
-      const archivo = await Print.printToFileAsync({
+      await compartirPDF(
         html,
-        base64: false,
-      });
-
-      if (!archivo?.uri) {
-        throw new Error("No se pudo generar el archivo PDF.");
-      }
-
-      const puedeCompartir = await Sharing.isAvailableAsync();
-
-      if (!puedeCompartir) {
-        Alert.alert(
-          "PDF generado",
-          `El documento se generó correctamente en: ${archivo.uri}`
-        );
-        return;
-      }
-
-      await Sharing.shareAsync(archivo.uri, {
-        mimeType: "application/pdf",
-        dialogTitle: "Compartir reporte completo de indicadores",
-        UTI: "com.adobe.pdf",
-      });
-    } catch (e) {
-      console.error("Error al exportar indicadores PDF:", e);
-
-      Alert.alert(
-        "Error al exportar",
-        e?.message || "No fue posible generar el reporte PDF."
+        `Indicadores_${fechaInicio || 'inicio'}_${fechaFin || fechaHoyISO()}`,
+        { tituloDialogo: 'Compartir reporte de indicadores' }
       );
+    } catch (e) {
+      avisar('Error al exportar', e?.message || 'No fue posible generar el reporte PDF.');
     } finally {
-      setExportandoPDF(false);
+      setExportando(false);
     }
-  };
+  }
 
-  // ----------------------------------------------------------
-  // DATOS DE SUPABASE
-  // ----------------------------------------------------------
+  const resumen = useMemo(() => calcularResumen(datos ?? {}), [datos]);
+  const at = datos?.atenciones ?? {};
+  const ac = datos?.actividades ?? {};
+  const se = datos?.seguimiento ?? {};
+  const ma = datos?.mascotas ?? {};
+  const us = datos?.usuarios ?? {};
 
-  const atenciones = datos?.atenciones || {};
-  const actividades = datos?.actividades || {};
-  const seguimiento = datos?.seguimiento || {};
-  const mascotas = datos?.mascotas || {};
-  const usuarios = datos?.usuarios || {};
-
-  // ==========================================================
-  // RENDERIZADO
-  // ==========================================================
+  const textoPeriodo =
+    fechaInicio || fechaFin
+      ? `${formatearFechaCorta(fechaInicio) || 'Inicio'} – ${formatearFechaCorta(fechaFin) || 'Hoy'}`
+      : 'Todo el historial';
 
   return (
     <View style={styles.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Indicadores históricos' },
+        ]}
         onAbrirMenu={() => setMenuVisible(true)}
       />
 
-      <MenuLateralDerecho
-        visible={menuVisible}
-        onCerrar={() => setMenuVisible(false)}
-      />
+      <MenuLateralDerecho visible={menuVisible} onCerrar={() => setMenuVisible(false)} />
+
+      {modalMensaje}
 
       <ScrollView
         style={styles.scroll}
@@ -1112,456 +286,154 @@ export default function PaginaPrincipalIndicadores() {
         refreshControl={
           <RefreshControl
             refreshing={actualizando}
-            onRefresh={() => consultarDatos(false)}
-            colors={["#1976D2"]}
+            onRefresh={() => consultarDatos(fechaInicio, fechaFin, false)}
+            colors={[C.primario]}
           />
         }
       >
-        {/* ENCABEZADO Y RUTA */}
+        {/* Título */}
+        <View style={styles.filaTitulo}>
+          <BotonVolver onPress={() => router.replace('/administracion/administracion')} />
 
-        <View style={styles.encabezadoPagina}>
-          <View style={styles.rutaNavegacion}>
-            <TouchableOpacity
-              onPress={() => router.replace("/inicio")}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.textoRutaInicio}>Inicio</Text>
-            </TouchableOpacity>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.titulo}>Indicadores históricos</Text>
+            <Text style={styles.subtitulo}>Periodo: {textoPeriodo}</Text>
+          </View>
 
-            <Text style={styles.separadorRuta}>›</Text>
-
-            <Text style={styles.textoRutaActual}>
-              Indicadores históricos
+          <TouchableOpacity
+            style={[styles.botonPDF, (exportando || !datos) && styles.deshabilitado]}
+            onPress={exportarPDF}
+            disabled={exportando || !datos}
+            accessibilityLabel="Exportar reporte detallado en PDF"
+          >
+            <Text style={styles.textoBotonPDF}>
+              {exportando ? 'Generando…' : '⇩ PDF'}
             </Text>
-          </View>
-
-          <View style={styles.filaTitulo}>
-            <TouchableOpacity
-              style={styles.botonVolver}
-              onPress={() => router.back()}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel="Volver"
-            >
-              <Text style={styles.textoVolver}>‹</Text>
-            </TouchableOpacity>
-
-            <View style={styles.contenedorTitulo}>
-              <Text style={styles.tituloPagina}>
-                Indicadores históricos
-              </Text>
-
-              <Text style={styles.subtituloPagina}>
-                Resumen estadístico de la gestión veterinaria.
-              </Text>
-            </View>
-          </View>
+          </TouchableOpacity>
         </View>
 
-        {/* FILTROS */}
-
+        {/* Filtros */}
         <View style={styles.tarjetaFiltros}>
-          <Text style={styles.tituloFiltros}>
-            Filtrar por periodo
-          </Text>
-
-          <Text style={styles.descripcionFiltros}>
-            Selecciona las fechas para consultar las estadísticas.
-          </Text>
-
-          <Text style={styles.etiquetaCampo}>Fecha de inicio</Text>
-
-          <View style={styles.filaFecha}>
-            <TextInput
-              style={styles.campoFecha}
-              value={fechaInicio}
-              onChangeText={setFechaInicio}
-              placeholder="AAAA-MM-DD"
-              placeholderTextColor="#9CA3AF"
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
-            />
-
-            <TouchableOpacity
-              style={styles.botonCalendario}
-              onPress={() => abrirCalendario("inicio")}
-              activeOpacity={0.75}
-              accessibilityLabel="Seleccionar fecha de inicio"
-            >
-              <Text style={styles.iconoCalendario}>▦</Text>
-            </TouchableOpacity>
+          <View style={styles.rapidos}>
+            {[
+              ['todo', 'Todo'],
+              ['mes', 'Este mes'],
+              ['30', 'Últimos 30 días'],
+              ['anio', 'Este año'],
+            ].map(([clave, texto]) => (
+              <TouchableOpacity
+                key={clave}
+                style={[styles.chip, rangoActivo === clave && styles.chipActivo]}
+                onPress={() => elegirRapido(clave)}
+              >
+                <Text style={[styles.chipTexto, rangoActivo === clave && styles.chipTextoActivo]}>
+                  {texto}
+                </Text>
+              </TouchableOpacity>
+            ))}
           </View>
 
-          <Text style={styles.etiquetaCampo}>Fecha de fin</Text>
-
-          <View style={styles.filaFecha}>
-            <TextInput
-              style={styles.campoFecha}
-              value={fechaFin}
-              onChangeText={setFechaFin}
-              placeholder="AAAA-MM-DD"
-              placeholderTextColor="#9CA3AF"
-              keyboardType="numbers-and-punctuation"
-              autoCapitalize="none"
+          <View style={styles.filaFechas}>
+            <CampoFecha
+              etiqueta="Desde"
+              valor={fechaInicio}
+              onCambiar={setFechaInicio}
+              fechaMaxima={fechaFin || fechaHoyISO()}
+              marcarRango={{ desde: fechaInicio, hasta: fechaFin }}
             />
-
-            <TouchableOpacity
-              style={styles.botonCalendario}
-              onPress={() => abrirCalendario("fin")}
-              activeOpacity={0.75}
-              accessibilityLabel="Seleccionar fecha de fin"
-            >
-              <Text style={styles.iconoCalendario}>▦</Text>
-            </TouchableOpacity>
+            <CampoFecha
+              etiqueta="Hasta"
+              valor={fechaFin}
+              onCambiar={setFechaFin}
+              fechaMaxima={fechaHoyISO()}
+              marcarRango={{ desde: fechaInicio, hasta: fechaFin }}
+            />
           </View>
 
-          {mostrarCalendario && Platform.OS !== "web" && (
-            <DateTimePicker
-              value={convertirFecha(
-                campoFechaActivo === "inicio"
-                  ? fechaInicio
-                  : fechaFin
-              )}
-              mode="date"
-              display={Platform.OS === "ios" ? "spinner" : "default"}
-              maximumDate={
-                campoFechaActivo === "inicio" && fechaFin
-                  ? convertirFecha(fechaFin)
-                  : undefined
-              }
-              minimumDate={
-                campoFechaActivo === "fin" && fechaInicio
-                  ? convertirFecha(fechaInicio)
-                  : undefined
-              }
-              onChange={seleccionarFecha}
-            />
-          )}
-
-          {Platform.OS === "web" && (
-            <Text style={styles.avisoCalendarioWeb}>
-              En la versión web puedes escribir la fecha con formato AAAA-MM-DD.
-            </Text>
-          )}
-
-          <View style={styles.filaBotones}>
-            <TouchableOpacity
-              style={styles.botonBuscar}
-              onPress={aplicarFiltros}
-              disabled={cargando || actualizando || exportandoPDF}
-            >
-              <Text style={styles.textoBotonBuscar}>
-                Aplicar filtros
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.botonLimpiar}
-              onPress={limpiarFiltros}
-              disabled={cargando || actualizando || exportandoPDF}
-            >
-              <Text style={styles.textoBotonLimpiar}>
-                Limpiar
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.textoPeriodo}>
-            Periodo: {formatearFecha(fechaInicio)} al{" "}
-            {formatearFecha(fechaFin)}
-          </Text>
+          <TouchableOpacity style={styles.botonAplicar} onPress={aplicarFiltros}>
+            <Text style={styles.textoAplicar}>Aplicar periodo</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* CARGANDO */}
-
-        {cargando && (
-          <View style={styles.estadoCarga}>
-            <ActivityIndicator size="large" color="#1976D2" />
-            <Text style={styles.textoCarga}>
-              Consultando indicadores...
-            </Text>
+        {cargando ? (
+          <View style={styles.centrado}>
+            <ActivityIndicator size="large" color={C.primario} />
+            <Text style={styles.secundario}>Calculando indicadores...</Text>
           </View>
-        )}
-
-        {/* ERROR */}
-
-        {!cargando && !!error && (
+        ) : error ? (
           <View style={styles.tarjetaError}>
-            <Text style={styles.tituloError}>
-              No se pudieron cargar los indicadores
-            </Text>
-
-            <Text style={styles.textoError}>{error}</Text>
-
+            <Text style={styles.errorTitulo}>No se pudieron cargar los indicadores</Text>
+            <Text style={styles.secundario}>{error}</Text>
             <TouchableOpacity
-              style={styles.botonReintentar}
-              onPress={() => consultarDatos(true)}
+              style={styles.botonAplicar}
+              onPress={() => consultarDatos(fechaInicio, fechaFin, true)}
             >
-              <Text style={styles.textoBotonReintentar}>
-                Reintentar
-              </Text>
+              <Text style={styles.textoAplicar}>Reintentar</Text>
             </TouchableOpacity>
           </View>
-        )}
-
-        {/* RESULTADOS */}
-
-        {!cargando && !error && datos && (
+        ) : datos ? (
           <>
-            <SeccionIndicadores
-              titulo="Atenciones"
-              descripcion="Resumen de las atenciones veterinarias registradas."
-            >
-              <View style={styles.grilla}>
-                <TarjetaIndicador
-                  titulo="Total"
-                  valor={atenciones.total}
-                  descripcion="Atenciones registradas"
-                  icono="📋"
-                  color="#1976D2"
-                />
-
-                <TarjetaIndicador
-                  titulo="Activas"
-                  valor={atenciones.activas}
-                  descripcion="En atención"
-                  icono="🩺"
-                  color="#2196A5"
-                />
-
-                <TarjetaIndicador
-                  titulo="Finalizadas"
-                  valor={atenciones.finalizadas}
-                  descripcion="Atenciones concluidas"
-                  icono="✓"
-                  color="#2E9D62"
-                />
-              </View>
-
-              <DesgloseIndicadores
-                titulo="Atenciones por estado"
-                datos={atenciones.por_estado}
-                color="#1976D2"
+            {/* Resumen */}
+            <View style={styles.kpis}>
+              <Kpi titulo="Atenciones" valor={resumen.atenciones} detalle={resumen.finalizacion === null ? null : `${resumen.finalizacion} % finalizadas`} />
+              <Kpi titulo="Actividades" valor={resumen.actividades} detalle={`${resumen.pendientes} pendientes`} />
+              <Kpi
+                titulo="Cumplimiento"
+                valor={resumen.cumplimiento === null ? '—' : `${resumen.cumplimiento} %`}
+                detalle="Completadas / cerradas"
+                color={resumen.cumplimiento !== null && resumen.cumplimiento < 70 ? C.ambar : C.verde}
               />
-            </SeccionIndicadores>
-
-            <SeccionIndicadores
-              titulo="Actividades"
-              descripcion="Estado de las actividades realizadas y programadas."
-            >
-              <View style={styles.grilla}>
-                <TarjetaIndicador
-                  titulo="Total"
-                  valor={actividades.total}
-                  icono="📝"
-                  color="#1976D2"
-                />
-
-                <TarjetaIndicador
-                  titulo="Pendientes"
-                  valor={actividades.pendientes}
-                  icono="⏳"
-                  color="#E5A323"
-                />
-
-                <TarjetaIndicador
-                  titulo="Completadas"
-                  valor={actividades.completadas}
-                  icono="✓"
-                  color="#2E9D62"
-                />
-
-                <TarjetaIndicador
-                  titulo="No realizadas"
-                  valor={actividades.no_realizadas}
-                  icono="!"
-                  color="#D9534F"
-                />
-              </View>
-
-              <DesgloseIndicadores
-                titulo="Actividades por estado"
-                datos={actividades.por_estado}
-                color="#E5A323"
-              />
-
-              <DesgloseIndicadores
-                titulo="Actividades por tipo"
-                datos={actividades.por_tipo}
-                color="#1976D2"
-              />
-            </SeccionIndicadores>
-
-            <SeccionIndicadores
-              titulo="Seguimiento"
-              descripcion="Control de actividades pendientes y fechas de cumplimiento."
-            >
-              <View style={styles.grilla}>
-                <TarjetaIndicador
-                  titulo="Pendientes"
-                  valor={seguimiento.pendientes}
-                  icono="⏳"
-                  color="#E5A323"
-                />
-
-                <TarjetaIndicador
-                  titulo="Completadas"
-                  valor={seguimiento.completadas}
-                  icono="✓"
-                  color="#2E9D62"
-                />
-
-                <TarjetaIndicador
-                  titulo="No realizadas"
-                  valor={seguimiento.no_realizadas}
-                  icono="!"
-                  color="#D9534F"
-                />
-
-                <TarjetaIndicador
-                  titulo="Vencidas"
-                  valor={seguimiento.vencidas}
-                  icono="⚠"
-                  color="#C0392B"
-                />
-
-                <TarjetaIndicador
-                  titulo="Por vencer"
-                  valor={seguimiento.por_vencer}
-                  icono="📅"
-                  color="#8E6BBE"
-                />
-              </View>
-            </SeccionIndicadores>
-
-            <SeccionIndicadores
-              titulo="Mascotas"
-              descripcion="Resumen de las mascotas registradas en el sistema."
-            >
-              <View style={styles.grilla}>
-                <TarjetaIndicador
-                  titulo="Total"
-                  valor={mascotas.total}
-                  icono="🐾"
-                  color="#1976D2"
-                />
-
-                <TarjetaIndicador
-                  titulo="Activas"
-                  valor={mascotas.activas}
-                  icono="✓"
-                  color="#2E9D62"
-                />
-
-                <TarjetaIndicador
-                  titulo="Inactivas"
-                  valor={mascotas.inactivas}
-                  icono="—"
-                  color="#9CA3AF"
-                />
-              </View>
-
-              <DesgloseIndicadores
-                titulo="Mascotas por especie"
-                datos={mascotas.por_especie}
-                color="#2196A5"
-              />
-            </SeccionIndicadores>
-
-            <SeccionIndicadores
-              titulo="Usuarios"
-              descripcion="Resumen de las cuentas registradas en PetCare."
-            >
-              <View style={styles.grilla}>
-                <TarjetaIndicador
-                  titulo="Total"
-                  valor={usuarios.total}
-                  icono="👥"
-                  color="#1976D2"
-                />
-
-                <TarjetaIndicador
-                  titulo="Activos"
-                  valor={usuarios.activos}
-                  icono="✓"
-                  color="#2E9D62"
-                />
-
-                <TarjetaIndicador
-                  titulo="Inactivos"
-                  valor={usuarios.inactivos}
-                  icono="—"
-                  color="#9CA3AF"
-                />
-
-                <TarjetaIndicador
-                  titulo="Administradores"
-                  valor={usuarios.administradores}
-                  icono="🛡"
-                  color="#8E6BBE"
-                />
-
-                <TarjetaIndicador
-                  titulo="Asistentes"
-                  valor={usuarios.asistentes}
-                  icono="👤"
-                  color="#2196A5"
-                />
-              </View>
-
-              <DesgloseIndicadores
-                titulo="Usuarios por rol"
-                datos={usuarios.por_rol}
-                color="#8E6BBE"
-              />
-            </SeccionIndicadores>
-
-            <View style={styles.pieIndicadores}>
-              <Text style={styles.pieTitulo}>
-                Información de consulta
-              </Text>
-
-              <Text style={styles.pieTexto}>
-                Los datos se obtienen directamente de Supabase
-                mediante la función segura de indicadores.
-              </Text>
-
-              <Text style={styles.pieTexto}>
-                Último periodo consultado:{" "}
-                {formatearFecha(datos.filtros?.fecha_inicio || fechaInicio)}{" "}
-                al{" "}
-                {formatearFecha(datos.filtros?.fecha_fin || fechaFin)}
-              </Text>
+              <Kpi titulo="Vencidas" valor={resumen.vencidas} detalle={`${resumen.porVencer} por vencer`} color={resumen.vencidas > 0 ? C.rojo : C.primario} />
             </View>
 
-            <TouchableOpacity
-              style={[
-                styles.botonPDF,
-                exportandoPDF && styles.botonPDFDeshabilitado,
-              ]}
-              onPress={exportarPDF}
-              disabled={exportandoPDF}
-            >
-              {exportandoPDF ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.iconoPDF}>PDF</Text>
-              )}
+            <Seccion titulo="Atenciones" descripcion="Atenciones veterinarias registradas.">
+              <Metricas elementos={[['Total', at.total], ['Activas', at.activas, C.primario], ['Finalizadas', at.finalizadas, C.verde]]} />
+              <Distribucion titulo="Por estado" datos={at.por_estado} />
+            </Seccion>
 
-              <Text style={styles.textoBotonPDF}>
-                {exportandoPDF
-                  ? "Preparando reporte..."
-                  : "Exportar reporte completo a PDF"}
-              </Text>
-            </TouchableOpacity>
-          </>
-        )}
+            <Seccion titulo="Actividades" descripcion="Estado y tipo de las actividades.">
+              <Metricas
+                elementos={[
+                  ['Total', ac.total],
+                  ['Pendientes', ac.pendientes, C.ambar],
+                  ['Completadas', ac.completadas, C.verde],
+                  ['No realizadas', ac.no_realizadas, C.rojo],
+                ]}
+              />
+              <Distribucion titulo="Por tipo" datos={ac.por_tipo} />
+              <Distribucion titulo="Por estado" datos={ac.por_estado} />
+            </Seccion>
 
-        {!cargando && !error && !datos && (
-          <View style={styles.tarjetaVacia}>
-            <Text style={styles.textoVacio}>
-              No hay información disponible para mostrar.
+            <Seccion titulo="Seguimiento" descripcion="Cumplimiento de fechas.">
+              <Metricas
+                elementos={[
+                  ['Pendientes', se.pendientes, C.ambar],
+                  ['Completadas', se.completadas, C.verde],
+                  ['Vencidas', se.vencidas, C.rojo],
+                  ['Por vencer', se.por_vencer, C.ambar],
+                ]}
+              />
+            </Seccion>
+
+            <View style={styles.dosColumnas}>
+              <Seccion titulo="Mascotas" descripcion="Registro de pacientes.">
+                <Metricas elementos={[['Total', ma.total], ['Activas', ma.activas, C.verde], ['Inactivas', ma.inactivas, C.gris]]} />
+                <Distribucion titulo="Por especie" datos={ma.por_especie} />
+              </Seccion>
+
+              <Seccion titulo="Usuarios" descripcion="Personal con acceso.">
+                <Metricas elementos={[['Total', us.total], ['Activos', us.activos, C.verde], ['Inactivos', us.inactivos, C.gris]]} />
+                <Distribucion titulo="Por rol" datos={us.por_rol} />
+              </Seccion>
+            </View>
+
+            <Text style={styles.nota}>
+              El PDF incluye todas estas cifras con su detalle y porcentajes. En la web, elige «Guardar como PDF» en el diálogo de impresión.
             </Text>
+          </>
+        ) : (
+          <View style={styles.tarjetaError}>
+            <Text style={styles.secundario}>No hay información para el periodo elegido.</Text>
           </View>
         )}
       </ScrollView>
@@ -1569,466 +441,49 @@ export default function PaginaPrincipalIndicadores() {
   );
 }
 
-// ============================================================
-// ESTILOS
-// ============================================================
-
 const styles = StyleSheet.create({
-  contenedor: {
-    flex: 1,
-    backgroundColor: "#F3F6FA",
-  },
-
-  scroll: {
-    flex: 1,
-  },
-
-  contenido: {
-    padding: 18,
-    paddingBottom: 35,
-  },
-
-  encabezadoPagina: {
-    marginBottom: 22,
-  },
-
-  rutaNavegacion: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    marginBottom: 17,
-    gap: 8,
-  },
-
-  textoRutaInicio: {
-    color: "#1976D2",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-
-  separadorRuta: {
-    color: "#9AA8B7",
-    fontSize: 19,
-    fontWeight: "600",
-  },
-
-  textoRutaActual: {
-    color: "#758397",
-    fontSize: 13,
-    fontWeight: "600",
-  },
-
-  filaTitulo: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-
-  botonVolver: {
-    width: 43,
-    height: 43,
-    borderRadius: 12,
-    backgroundColor: "#E3EDF7",
-    borderWidth: 1,
-    borderColor: "#D3E1EF",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  textoVolver: {
-    color: "#245B91",
-    fontSize: 32,
-    fontWeight: "500",
-    lineHeight: 36,
-    marginTop: -3,
-  },
-
-  contenedorTitulo: {
-    flex: 1,
-  },
-
-  tituloPagina: {
-    fontSize: 25,
-    fontWeight: "800",
-    color: "#17324D",
-    marginBottom: 5,
-  },
-
-  subtituloPagina: {
-    color: "#68788A",
-    fontSize: 14,
-    lineHeight: 21,
-  },
-
-  tarjetaFiltros: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 14,
-    padding: 17,
-    marginBottom: 22,
-    elevation: 2,
-    shadowColor: "#000000",
-    shadowOpacity: 0.06,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-  },
-
-  tituloFiltros: {
-    fontSize: 17,
-    fontWeight: "800",
-    color: "#17324D",
-    marginBottom: 5,
-  },
-
-  descripcionFiltros: {
-    color: "#788797",
-    fontSize: 12,
-    marginBottom: 16,
-  },
-
-  etiquetaCampo: {
-    color: "#46566A",
-    fontSize: 13,
-    fontWeight: "700",
-    marginBottom: 6,
-  },
-
-  filaFecha: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    marginBottom: 13,
-  },
-
-  campoFecha: {
-    flex: 1,
-    height: 45,
-    borderWidth: 1,
-    borderColor: "#D8E0EA",
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    backgroundColor: "#FFFFFF",
-    color: "#263849",
-    fontSize: 14,
-  },
-
-  botonCalendario: {
-    width: 48,
-    height: 45,
-    borderRadius: 8,
-    backgroundColor: "#E5EDF7",
-    borderWidth: 1,
-    borderColor: "#D3E1EF",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  iconoCalendario: {
-    color: "#245B91",
-    fontSize: 25,
-    fontWeight: "700",
-  },
-
-  avisoCalendarioWeb: {
-    color: "#788797",
-    fontSize: 11,
-    marginBottom: 10,
-  },
-
-  filaBotones: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 5,
-  },
-
-  botonBuscar: {
-    flex: 1,
-    backgroundColor: "#1976D2",
-    minHeight: 44,
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  textoBotonBuscar: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "800",
-  },
-
-  botonLimpiar: {
-    paddingHorizontal: 18,
-    minHeight: 44,
-    backgroundColor: "#E9EEF4",
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-
-  textoBotonLimpiar: {
-    color: "#40536A",
-    fontWeight: "700",
-    fontSize: 14,
-  },
-
-  textoPeriodo: {
-    marginTop: 13,
-    fontSize: 12,
-    color: "#788797",
-  },
-
-  estadoCarga: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 35,
-  },
-
-  textoCarga: {
-    color: "#68788A",
-    fontSize: 14,
-    marginTop: 12,
-  },
-
-  tarjetaError: {
-    backgroundColor: "#FFF1F0",
-    borderColor: "#F1C4C0",
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 17,
-    marginBottom: 20,
-  },
-
-  tituloError: {
-    color: "#A93226",
-    fontSize: 16,
-    fontWeight: "800",
-    marginBottom: 8,
-  },
-
-  textoError: {
-    color: "#7B3933",
-    fontSize: 13,
-    lineHeight: 20,
-  },
-
-  botonReintentar: {
-    alignSelf: "flex-start",
-    backgroundColor: "#C0392B",
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    marginTop: 13,
-  },
-
-  textoBotonReintentar: {
-    color: "#FFFFFF",
-    fontWeight: "800",
-  },
-
-  seccion: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 15,
-    padding: 17,
-    marginBottom: 19,
-    borderWidth: 1,
-    borderColor: "#E5EAF0",
-    elevation: 2,
-    shadowColor: "#000000",
-    shadowOpacity: 0.04,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-  },
-
-  seccionEncabezado: {
-    marginBottom: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: "#E8EDF3",
-    paddingBottom: 12,
-  },
-
-  seccionTitulo: {
-    color: "#17324D",
-    fontSize: 19,
-    fontWeight: "800",
-    marginBottom: 5,
-  },
-
-  seccionDescripcion: {
-    color: "#788797",
-    fontSize: 12,
-    lineHeight: 18,
-  },
-
-  grilla: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 11,
-  },
-
-  tarjetaIndicador: {
-    flexGrow: 1,
-    flexBasis: "45%",
-    minWidth: 135,
-    backgroundColor: "#F9FBFD",
-    borderWidth: 1,
-    borderColor: "#E4EAF1",
-    borderLeftWidth: 4,
-    borderRadius: 11,
-    padding: 13,
-    minHeight: 112,
-  },
-
-  tarjetaEncabezado: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    marginBottom: 9,
-  },
-
-  tarjetaIcono: {
-    fontSize: 17,
-  },
-
-  tarjetaTitulo: {
-    flex: 1,
-    color: "#627286",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-
-  tarjetaValor: {
-    color: "#17324D",
-    fontSize: 27,
-    fontWeight: "900",
-  },
-
-  tarjetaDescripcion: {
-    color: "#8995A4",
-    fontSize: 11,
-    marginTop: 4,
-  },
-
-  desglose: {
-    marginTop: 20,
-    paddingTop: 15,
-    borderTopWidth: 1,
-    borderTopColor: "#E8EDF3",
-  },
-
-  desgloseTitulo: {
-    color: "#34495E",
-    fontSize: 14,
-    fontWeight: "800",
-    marginBottom: 15,
-  },
-
-  barraContenedor: {
-    marginBottom: 14,
-  },
-
-  barraInformacion: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 7,
-  },
-
-  barraEtiqueta: {
-    color: "#526579",
-    fontSize: 12,
-    fontWeight: "600",
-    flex: 1,
-  },
-
-  barraValor: {
-    color: "#17324D",
-    fontSize: 12,
-    fontWeight: "800",
-  },
-
-  barraFondo: {
-    height: 9,
-    backgroundColor: "#E9EEF4",
-    borderRadius: 10,
-    overflow: "hidden",
-  },
-
-  barraProgreso: {
-    height: "100%",
-    borderRadius: 10,
-  },
-
-  sinDesglose: {
-    padding: 15,
-    backgroundColor: "#F7F9FC",
-    borderRadius: 9,
-    marginTop: 12,
-  },
-
-  textoSinDesglose: {
-    color: "#8995A4",
-    fontSize: 12,
-    textAlign: "center",
-  },
-
-  pieIndicadores: {
-    backgroundColor: "#EAF2FA",
-    borderRadius: 12,
-    padding: 16,
-    marginTop: 5,
-  },
-
-  pieTitulo: {
-    color: "#245B91",
-    fontSize: 14,
-    fontWeight: "800",
-    marginBottom: 8,
-  },
-
-  pieTexto: {
-    color: "#526579",
-    fontSize: 12,
-    lineHeight: 19,
-    marginBottom: 5,
-  },
-
-  botonPDF: {
-    marginTop: 22,
-    marginBottom: 15,
-    minHeight: 52,
-    borderRadius: 9,
-    backgroundColor: "#C0392B",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    paddingHorizontal: 12,
-  },
-
-  botonPDFDeshabilitado: {
-    backgroundColor: "#AEB8C2",
-  },
-
-  iconoPDF: {
-    color: "#FFFFFF",
-    fontWeight: "900",
-  },
-
-  textoBotonPDF: {
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "800",
-  },
-
-  tarjetaVacia: {
-    padding: 25,
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    alignItems: "center",
-  },
-
-  textoVacio: {
-    color: "#788797",
-    fontSize: 14,
-    textAlign: "center",
-  },
+  contenedor: { flex: 1, backgroundColor: C.fondo },
+  scroll: { flex: 1, minHeight: 0 },
+  contenido: { padding: 18, paddingBottom: 40, width: '100%', maxWidth: 1000, alignSelf: 'center' },
+  filaTitulo: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 14 },
+  titulo: { color: C.titulo, fontSize: 23, fontWeight: '800' },
+  subtitulo: { color: C.secundario, fontSize: 12, marginTop: 3 },
+  botonPDF: { backgroundColor: C.primario, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  textoBotonPDF: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  deshabilitado: { opacity: 0.55 },
+  tarjetaFiltros: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: C.borde, padding: 14, marginBottom: 14 },
+  rapidos: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: C.borde, backgroundColor: '#FFFFFF' },
+  chipActivo: { backgroundColor: C.primario, borderColor: C.primario },
+  chipTexto: { color: C.texto, fontSize: 12.5, fontWeight: '600' },
+  chipTextoActivo: { color: '#FFFFFF', fontWeight: '800' },
+  filaFechas: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  botonAplicar: { marginTop: 12, backgroundColor: C.claro, borderRadius: 12, paddingVertical: 11, alignItems: 'center' },
+  textoAplicar: { color: C.primario, fontWeight: '800' },
+  centrado: { alignItems: 'center', gap: 10, paddingVertical: 40 },
+  secundario: { color: C.secundario, fontSize: 13, textAlign: 'center' },
+  tarjetaError: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: C.borde, padding: 18, alignItems: 'center', gap: 6 },
+  errorTitulo: { color: C.rojo, fontWeight: '800', fontSize: 15 },
+  kpis: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 6 },
+  kpi: { flexGrow: 1, flexBasis: 150, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: C.borde, padding: 14 },
+  kpiTitulo: { color: C.secundario, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
+  kpiValor: { fontSize: 28, fontWeight: '800', marginTop: 4 },
+  kpiDetalle: { color: C.secundario, fontSize: 12, marginTop: 2 },
+  seccion: { flexGrow: 1, flexBasis: 300, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: C.borde, padding: 16, marginTop: 12 },
+  seccionTitulo: { color: C.titulo, fontSize: 16, fontWeight: '800' },
+  seccionDescripcion: { color: C.secundario, fontSize: 12, marginTop: 2, marginBottom: 10 },
+  metricas: { flexDirection: 'row', flexWrap: 'wrap', borderRadius: 12, backgroundColor: C.fondo, paddingVertical: 10 },
+  metrica: { flexGrow: 1, flexBasis: 70, alignItems: 'center', paddingVertical: 4 },
+  metricaValor: { color: C.texto, fontSize: 20, fontWeight: '800' },
+  metricaTitulo: { color: C.secundario, fontSize: 11, marginTop: 2 },
+  distribucion: { marginTop: 14 },
+  distribucionTitulo: { color: C.texto, fontSize: 12.5, fontWeight: '800', marginBottom: 8 },
+  barraApilada: { flexDirection: 'row', height: 10, borderRadius: 6, overflow: 'hidden', backgroundColor: '#EEF2F1', marginBottom: 8 },
+  filaDistribucion: { flexDirection: 'row', alignItems: 'center', paddingVertical: 5, gap: 8 },
+  punto: { width: 9, height: 9, borderRadius: 5 },
+  nombreDistribucion: { flex: 1, color: C.texto, fontSize: 13 },
+  valorDistribucion: { color: C.texto, fontSize: 13, fontWeight: '800', minWidth: 36, textAlign: 'right' },
+  porcentaje: { color: C.secundario, fontSize: 12, minWidth: 42, textAlign: 'right' },
+  dosColumnas: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  nota: { color: C.secundario, fontSize: 12, textAlign: 'center', marginTop: 16 },
 });

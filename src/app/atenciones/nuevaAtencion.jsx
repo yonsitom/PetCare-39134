@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/atenciones/nuevaAtencion.jsx');
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -22,6 +24,7 @@ import {
 import { supabase } from '../../services/supabase';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   fondo: '#F4F8F7',
@@ -201,7 +204,7 @@ export default function NuevaAtencionScreen() {
           setRolUsuario(usuario?.user_metadata?.rol || '');
         }
       } catch (error) {
-        console.error('Error cargando Nueva atención:', error);
+        log.error('Error cargando Nueva atención:', error);
 
         if (activo) {
           mostrarMensaje(
@@ -332,7 +335,7 @@ export default function NuevaAtencionScreen() {
         ],
       });
     } catch (error) {
-      console.error('Error registrando atención:', error);
+      log.error('Error registrando atención:', error);
       setGuardando(false);
 
       if (error?.code === 'ATENCION_ACTIVA_EXISTENTE') {
@@ -456,7 +459,7 @@ export default function NuevaAtencionScreen() {
         ],
       });
     } catch (error) {
-      console.error('Error verificando atención activa:', error);
+      log.error('Error verificando atención activa:', error);
       setGuardando(false);
 
       mostrarMensaje(
@@ -486,7 +489,11 @@ export default function NuevaAtencionScreen() {
   return (
     <SafeAreaView style={s.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Atenciones', ruta: '/atenciones/atenciones' },
+          { etiqueta: 'Nueva atención' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           mostrarModal({
@@ -506,23 +513,9 @@ export default function NuevaAtencionScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text
-          style={s.migas}
-          onPress={() => router.replace('/atenciones/atenciones')}
-        >
-          Atenciones / Nueva atención
-        </Text>
 
         <View style={s.filaTitulo}>
-          <Pressable
-            style={s.botonRegresar}
-            onPress={() => router.back()}
-            disabled={guardando}
-            accessibilityRole="button"
-            accessibilityLabel="Regresar a la pantalla anterior"
-          >
-            <Text style={s.flechaRegresar}>‹</Text>
-          </Pressable>
+          <BotonVolver onPress={() => router.replace('/atenciones/atenciones')} disabled={guardando} />
 
           <Text style={s.titulo}>Nueva atención</Text>
         </View>
@@ -747,7 +740,7 @@ export default function NuevaAtencionScreen() {
             <Pressable
               style={s.cancelar}
               onPress={() => {
-                if (!guardando) router.back();
+                if (!guardando) router.replace('/atenciones/atenciones');
               }}
               disabled={guardando}
               accessibilityRole="button"

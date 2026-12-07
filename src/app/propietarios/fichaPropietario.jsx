@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/propietarios/fichaPropietario.jsx');
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -10,7 +12,8 @@ import {
   Text,
   TouchableOpacity,
   View,
-} from 'react-native';import { router, useLocalSearchParams } from 'expo-router';
+} from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
@@ -20,7 +23,10 @@ import {
   consultarMascotasPorPropietario,
 } from '../../dao/propietario/propietarioDAO';
 
+import { obtenerContactoPropietario } from '../../controllers/propietarios/propietarioControlador';
+
 import { supabase } from '../../services/supabase';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // ======================================================
 // COLORES DE LA PANTALLA
@@ -45,8 +51,9 @@ const C = {
 export default function FichaPropietario() {
   const { propietarioId } = useLocalSearchParams();
 
-  // Datos del propietario y sus mascotas.
+  // Datos del propietario, contacto y sus mascotas.
   const [propietario, setPropietario] = useState(null);
+  const [contactoReferencia, setContactoReferencia] = useState(null);
   const [mascotas, setMascotas] = useState([]);
 
   // Estados de la pantalla.
@@ -85,13 +92,13 @@ export default function FichaPropietario() {
         setRolUsuario(data.rol || 'Asistente');
       }
     } catch (e) {
-      console.log('Error al cargar el perfil:', e.message);
+      log.debug('Error al cargar el perfil:', e.message);
     }
   }, []);
 
   // ======================================================
-  // CARGAR PROPIETARIO Y MASCOTAS ASOCIADAS
-  // ==================================================  // RF13 / RF14: cargar la información del propietario y sus mascotas.
+  // CARGAR PROPIETARIO, CONTACTO Y MASCOTAS ASOCIADAS
+  // ======================================================
   const cargarInformacion = useCallback(async () => {
     const id = Array.isArray(propietarioId)
       ? propietarioId[0]
@@ -112,14 +119,22 @@ export default function FichaPropietario() {
       // RF13: consultar la información del propietario.
       const datosPropietario = await consultarPropietarioPorId(id);
 
+      // Consultar el contacto de referencia del propietario.
+      const respuestaContacto = await obtenerContactoPropietario(id);
+
+      const datosContacto = respuestaContacto.exito
+        ? respuestaContacto.datos?.contacto ?? null
+        : null;
+
       // RF14: consultar las mascotas asociadas.
       etapaConsulta = 'mascotas';
       const datosMascotas = await consultarMascotasPorPropietario(id);
 
       setPropietario(datosPropietario);
+      setContactoReferencia(datosContacto);
       setMascotas(Array.isArray(datosMascotas) ? datosMascotas : []);
     } catch (e) {
-      console.error('Error al cargar la ficha del propietario:', e);
+      log.error('Error al cargar la ficha del propietario:', e);
 
       if (e?.code === 'PROPIETARIO_NO_ENCONTRADO') {
         setError(
@@ -138,8 +153,6 @@ export default function FichaPropietario() {
       setCargando(false);
     }
   }, [propietarioId]);
-
-
 
   useEffect(() => {
     cargarPerfilUsuario();
@@ -172,28 +185,24 @@ export default function FichaPropietario() {
   // ======================================================
   // ABRIR FICHA DE UNA MASCOTA
   // ======================================================
-// ------------------------------------------------------------
-// VER FICHA DE MASCOTA DESDE EL MÓDULO PROPIETARIOS
-// ------------------------------------------------------------
+  const verFichaMascota = (mascota) => {
+    if (!propietarioId || !mascota?.numero_historia) {
+      Alert.alert(
+        'Información incompleta',
+        'No se pudo obtener el propietario o el número de historia de la mascota.'
+      );
+      return;
+    }
 
-const verFichaMascota = (mascota) => {
-  if (!propietarioId || !mascota?.numero_historia) {
-    Alert.alert(
-      'Información incompleta',
-      'No se pudo obtener el propietario o el número de historia de la mascota.'
-    );
-    return;
-  }
+    router.push({
+      pathname: '/propietarios/fichaMascotaPropietario',
+      params: {
+        propietarioId: String(propietarioId),
+        numeroHistoria: String(mascota.numero_historia),
+      },
+    });
+  };
 
-  // Abrir la ficha independiente del módulo Propietarios.
-  router.push({
-    pathname: '/propietarios/fichaMascotaPropietario',
-    params: {
-      propietarioId: String(propietarioId),
-      numeroHistoria: String(mascota.numero_historia),
-    },
-  });
-};
   // ======================================================
   // OBTENER INICIALES DEL PROPIETARIO
   // ======================================================
@@ -248,6 +257,11 @@ const verFichaMascota = (mascota) => {
         />
 
         <EncabezadoPetCare
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Propietarios', ruta: '/propietarios' },
+            { etiqueta: 'Información del propietario' },
+          ]}
           onAbrirMenu={() => setMenuAbierto(true)}
         />
 
@@ -278,8 +292,12 @@ const verFichaMascota = (mascota) => {
         backgroundColor={C.blanco}
       />
 
-      {/* Encabezado compartido de PetCare */}
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Propietarios', ruta: '/propietarios' },
+          { etiqueta: 'Información del propietario' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
       />
 
@@ -288,31 +306,10 @@ const verFichaMascota = (mascota) => {
         contentContainerStyle={styles.contenidoScroll}
         showsVerticalScrollIndicator={false}
       >
-        {/* Migas de navegación */}
-        <View style={styles.migasPan}>
-          <Text style={styles.migaTexto}>Inicio</Text>
-          <Text style={styles.migaSeparador}>/</Text>
-
-          <TouchableOpacity onPress={volverAlListado}>
-            <Text style={styles.migaEnlace}>Propietarios</Text>
-          </TouchableOpacity>
-
-          <Text style={styles.migaSeparador}>/</Text>
-          <Text style={styles.migaActual}>
-            Información del propietario
-          </Text>
-        </View>
-
         {/* Título, botón de retroceso y botón Editar */}
         <View style={styles.filaTitulo}>
           <View style={styles.tituloIzquierda}>
-            <TouchableOpacity
-              style={styles.botonVolver}
-              onPress={volverAlListado}
-              accessibilityLabel="Volver al listado de propietarios"
-            >
-              <Text style={styles.iconoVolver}>‹</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={volverAlListado} />
 
             <View style={styles.contenedorTitulo}>
               <Text style={styles.titulo}>
@@ -324,15 +321,14 @@ const verFichaMascota = (mascota) => {
             </View>
           </View>
 
-          {/* Editar está a la derecha del título */}
           {propietario && (
-<TouchableOpacity
-  style={styles.botonEditar}
-  onPress={editarPropietario}
-  activeOpacity={0.8}
->
-  <Text style={styles.textoBotonEditar}>Editar</Text>
-</TouchableOpacity>
+            <TouchableOpacity
+              style={styles.botonEditar}
+              onPress={editarPropietario}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.textoBotonEditar}>Editar</Text>
+            </TouchableOpacity>
           )}
         </View>
 
@@ -420,6 +416,43 @@ const verFichaMascota = (mascota) => {
                 etiqueta="Observaciones"
                 valor={propietario.observaciones}
               />
+
+              {/* CONTACTO DE REFERENCIA */}
+              <View style={styles.separador} />
+
+              <Text style={styles.tituloSeccionDatos}>
+                Contacto de referencia
+              </Text>
+
+              {contactoReferencia ? (
+                <>
+                  <FilaDato
+                    etiqueta="Nombres y apellidos"
+                    valor={contactoReferencia.nombres_apellidos}
+                  />
+
+                  <FilaDato
+                    etiqueta="Parentesco o relación"
+                    valor={contactoReferencia.parentesco}
+                  />
+
+                  <FilaDato
+                    etiqueta="Celular"
+                    valor={contactoReferencia.celular}
+                  />
+
+                  <FilaDato
+                    etiqueta="Correo electrónico"
+                    valor={contactoReferencia.correo}
+                  />
+                </>
+              ) : (
+                <View style={styles.contactoNoRegistrado}>
+                  <Text style={styles.textoContactoNoRegistrado}>
+                    Sin contacto de referencia registrado.
+                  </Text>
+                </View>
+              )}
             </View>
 
             {/* Encabezado de mascotas asociadas */}
@@ -476,7 +509,6 @@ const verFichaMascota = (mascota) => {
                         </Text>
                       ) : null}
 
-                      {/* Opción para abrir la ficha de la mascota */}
                       <TouchableOpacity
                         style={styles.botonVerFichaMascota}
                         onPress={() => verFichaMascota(mascota)}
@@ -500,14 +532,13 @@ const verFichaMascota = (mascota) => {
                   No hay mascotas registradas
                 </Text>
                 <Text style={styles.textoVacio}>
-                 Este propietario no tiene mascotas asociadas.
+                  Este propietario no tiene mascotas asociadas.
                 </Text>
               </View>
             )}
           </>
         )}
 
-        {/* Espacio al final de la página */}
         <View style={styles.espacioFinal} />
       </ScrollView>
 
@@ -541,7 +572,6 @@ const styles = StyleSheet.create({
     paddingBottom: 0,
   },
 
-  // Carga
   contenedorCarga: {
     flex: 1,
     alignItems: 'center',
@@ -555,7 +585,6 @@ const styles = StyleSheet.create({
     color: C.textoSecundario,
   },
 
-  // Migas de navegación
   migasPan: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -586,7 +615,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // Título y botones
   filaTitulo: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -662,7 +690,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  // Mensaje de error
   mensajeError: {
     backgroundColor: C.rojoClaro,
     borderColor: '#F5C6CB',
@@ -693,7 +720,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
 
-  // Tarjeta del propietario
   tarjeta: {
     backgroundColor: C.blanco,
     borderRadius: 16,
@@ -793,7 +819,21 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // Encabezado de mascotas
+  // Contacto de referencia
+  contactoNoRegistrado: {
+    paddingVertical: 13,
+    paddingHorizontal: 12,
+    backgroundColor: C.grisClaro,
+    borderRadius: 9,
+    marginTop: 5,
+  },
+
+  textoContactoNoRegistrado: {
+    fontSize: 13,
+    color: C.textoSecundario,
+    lineHeight: 20,
+  },
+
   encabezadoMascotas: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -831,7 +871,6 @@ const styles = StyleSheet.create({
     color: C.primario,
   },
 
-  // Tarjeta y filas de mascotas
   tarjetaMascotas: {
     backgroundColor: C.blanco,
     borderWidth: 1,
@@ -889,7 +928,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
 
-  // Botón Ver ficha de la mascota
   botonVerFichaMascota: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -915,7 +953,6 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
 
-  // Estado sin mascotas
   tarjetaVacia: {
     backgroundColor: C.blanco,
     borderWidth: 1,
@@ -946,7 +983,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
 
-  // Espacio al final de la página
   espacioFinal: {
     height: 55,
   },

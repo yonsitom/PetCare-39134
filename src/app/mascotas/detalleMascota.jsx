@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/mascotas/detalleMascota.jsx');
 
 import React, { useCallback, useState } from 'react';
 import {
@@ -103,7 +105,7 @@ export default function DetalleMascotaScreen() {
           Array.isArray(historial) ? historial : []
         );
       } catch (errorHistorial) {
-        console.error(
+        log.error(
           'Error al consultar el historial de atenciones:',
           errorHistorial
         );
@@ -114,7 +116,7 @@ export default function DetalleMascotaScreen() {
         );
       }
     } catch (e) {
-      console.error('Error al consultar detalle de mascota:', e);
+      log.error('Error al consultar detalle de mascota:', e);
 
       setMascota(null);
       setAtenciones([]);

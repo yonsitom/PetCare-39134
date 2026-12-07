@@ -1,6 +1,9 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/propietario/propietarioDAO.js');
 
 import { supabase } from '../../services/supabase';
 import { validarDatosPropietario } from '../../utils/validacionesPropietario';
+import { validarTerminoBusquedaPropietarios } from '../../utils/validacionesBusquedaPropietarios';
 
 // ============================================================
 // DAO DE PROPIETARIOS
@@ -72,6 +75,10 @@ async function comprobarDniDuplicado(dni, propietarioId = null) {
 async function comprobarCorreoDuplicado(correo, propietarioId = null) {
   const correoNormalizado = normalizarCorreo(correo);
 
+  if (!correoNormalizado) {
+    return;
+  }
+
   let consulta = supabase
     .from(TABLA_PROPIETARIOS)
     .select('propietario_id, correo')
@@ -97,7 +104,9 @@ async function comprobarCorreoDuplicado(correo, propietarioId = null) {
 // PREPARAR DATOS PARA INSERTAR O ACTUALIZAR
 // ============================================================
 
-function prepararDatosPropietario(datos) {
+// Exportada para que el registro con contacto de referencia
+// (contactosReferenciaDAO) guarde el propietario igual que aquí.
+export function prepararDatosPropietario(datos) {
   return {
     nombre: limpiarTexto(datos.nombre),
     apellido: limpiarTexto(datos.apellido),
@@ -110,18 +119,29 @@ function prepararDatosPropietario(datos) {
 }
 
 // ============================================================
-// CONSULTAR TODOS LOS PROPIETARIOS
+// CONSULTAR PROPIETARIOS (todos o por estado)
 // ============================================================
 
-export async function consultarPropietarios() {
-  const { data, error } = await supabase
+// estado (opcional): 'Activo' o 'Inactivo'. El filtro se aplica EN
+// LA CONSULTA (Supabase), no solo en la pantalla. Sin estado se
+// devuelven todos (panel administrativo, filtro "Todos").
+export async function consultarPropietarios({ estado } = {}) {
+  let consulta = supabase
     .from(TABLA_PROPIETARIOS)
-    .select('*')
+    .select('*');
+
+  if (estado) {
+    // ilike sin comodines = igualdad sin distinguir mayúsculas
+    // ("Activo" / "activo").
+    consulta = consulta.ilike('estado', estado);
+  }
+
+  const { data, error } = await consulta
     .order('apellido', { ascending: true })
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error('Error al consultar propietarios:', error);
+    log.error('Error al consultar propietarios:', error);
     throw error;
   }
 
@@ -147,7 +167,7 @@ export async function consultarPropietarioPorId(propietarioId) {
     .maybeSingle();
 
   if (error) {
-    console.error('Error al consultar propietario:', error);
+    log.error('Error al consultar propietario:', error);
     throw error;
   }
 
@@ -180,7 +200,7 @@ export async function consultarMascotasPorPropietario(propietarioId) {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error('Error al consultar mascotas del propietario:', error);
+    log.error('Error al consultar mascotas del propietario:', error);
     throw error;
   }
 
@@ -192,14 +212,16 @@ export async function consultarMascotasPorPropietario(propietarioId) {
 // ============================================================
 
 export async function buscarPorCriterio(criterio) {
-  const criterioLimpio = limpiarTexto(criterio);
+  const validacion = validarTerminoBusquedaPropietarios(criterio);
 
-  if (!criterioLimpio) {
+  if (!validacion.valido) {
     throw crearError(
-      'BUSQUEDA_VACIA',
-      'Ingrese un dato para realizar la búsqueda.'
+      validacion.termino ? 'BUSQUEDA_INVALIDA' : 'BUSQUEDA_VACIA',
+      validacion.mensaje
     );
   }
+
+  const criterioLimpio = validacion.termino;
 
   const patron = `%${criterioLimpio}%`;
 
@@ -215,7 +237,7 @@ export async function buscarPorCriterio(criterio) {
     .maybeSingle();
 
   if (error) {
-    console.error('Error al buscar propietario:', error);
+    log.error('Error al buscar propietario:', error);
     throw error;
   }
 
@@ -300,7 +322,7 @@ export async function registrarPropietario(datos) {
       }
     }
 
-    console.error('Error al registrar propietario:', error);
+    log.error('Error al registrar propietario:', error);
     throw error;
   }
 
@@ -370,7 +392,7 @@ export async function actualizarPropietario(propietarioId, datos) {
       }
     }
 
-    console.error('Error al actualizar propietario:', error);
+    log.error('Error al actualizar propietario:', error);
     throw error;
   }
 
@@ -435,7 +457,7 @@ export async function actualizarEstado(
   );
 
   if (errorRPC) {
-    console.error(
+    log.error(
       'Error al ejecutar cambiar_estado_propietario:',
       errorRPC
     );
@@ -458,7 +480,7 @@ export async function actualizarEstado(
       .maybeSingle();
 
   if (errorConsulta) {
-    console.error(
+    log.error(
       'Error al consultar propietario actualizado:',
       errorConsulta
     );

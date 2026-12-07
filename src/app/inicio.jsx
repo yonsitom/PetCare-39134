@@ -1,3 +1,5 @@
+import { createLogger } from '../utils/logger';
+const log = createLogger('src/app/inicio.jsx');
 ﻿
 import React, {
   useCallback,
@@ -20,10 +22,14 @@ import { router, useFocusEffect } from 'expo-router';
 
 import { supabase } from '../services/supabase';
 import { consultarPerfilPorId } from '../dao/autentificacion/perfilDAO';
+import { sincronizarRecordatorios } from '../services/notificaciones/notificacionesServicio';
 import { crearControladorRolUsuario } from '../controllers/autenticacion/rolUsuarioControlador';
 import { crearControladorInicio } from '../controllers/inicio/inicioControlador';
 
 import MenuLateralDerecho from '../components/layout/MenuLateralDerecho';
+import ModalActividadInicio from '../components/inicio/ModalActividadInicio';
+import { useFlujoEvolucion } from '../components/evoluciones/FlujoEvolucion';
+import { marcarActividadDeCitaControlador } from '../controllers/citas/citasControlador';
 import EncabezadoPetCare from '../components/layout/EncabezadoPetCare';
 
 const C = {
@@ -106,6 +112,68 @@ function obtenerMascotaActividad(actividad) {
   return actividad?.atencion?.mascota || null;
 }
 
+function formatearHora(hora) {
+  if (!hora) return '';
+
+  const [h, m] = String(hora).split(':').map(Number);
+
+  if (Number.isNaN(h)) return String(hora).slice(0, 5);
+
+  const sufijo = h >= 12 ? 'p. m.' : 'a. m.';
+  const hora12 = h % 12 === 0 ? 12 : h % 12;
+
+  return `${hora12}:${String(m || 0).padStart(2, '0')} ${sufijo}`;
+}
+
+// Fecha/hora del evento: la de su cita (las actividades ya no
+// tienen fecha propia; se coordinan en el módulo Citas).
+function obtenerFechaEvento(actividad) {
+  const cita = actividad?.cita;
+  const fecha = cita?.fecha_programada;
+
+  if (!fecha) return null;
+
+  const [anio, mes, dia] = String(fecha).slice(0, 10).split('-').map(Number);
+  const [horas, minutos] = String(cita?.hora_cita || '23:59')
+    .split(':')
+    .map(Number);
+
+  const resultado = new Date(anio, mes - 1, dia, horas || 0, minutos || 0);
+
+  return Number.isNaN(resultado.getTime()) ? null : resultado;
+}
+
+// Vencida: la fecha y hora de la cita ya pasaron y la actividad
+// sigue pendiente.
+function esVencida(actividad) {
+  const evento = obtenerFechaEvento(actividad);
+
+  return Boolean(evento) && evento.getTime() < Date.now();
+}
+
+// Rojo cuando falta 1 día (24 h) o menos para la cita/actividad.
+function esUrgente(actividad) {
+  const evento = obtenerFechaEvento(actividad);
+
+  if (!evento) return false;
+
+  const diferencia = evento.getTime() - Date.now();
+
+  return diferencia >= 0 && diferencia <= 24 * 60 * 60 * 1000;
+}
+
+// Texto de la cita programada para una actividad del inicio.
+function obtenerTextoCita(actividad) {
+  const cita = actividad?.cita;
+
+  if (!cita) return null;
+
+  const fecha = formatearFecha(cita.fecha_programada);
+  const hora = formatearHora(cita.hora_cita);
+
+  return hora ? `${fecha} · ${hora}` : fecha;
+}
+
 export default function InicioScreen() {
   const [menuAbierto, setMenuAbierto] = useState(false);
 
@@ -133,6 +201,9 @@ export default function InicioScreen() {
   );
 
   const [proximasActividades, setProximasActividades] = useState([]);
+
+  // Actividad abierta en el modal (Realizada / No realizada).
+  const [actividadModal, setActividadModal] = useState(null);
 
   /*
    * RF02: Administrador y Asistente pueden ingresar al panel.
@@ -220,7 +291,7 @@ export default function InicioScreen() {
 
       return true;
     } catch (error) {
-      console.error('Error al verificar el acceso a PetCare:', error);
+      log.error('Error al verificar el acceso a PetCare:', error);
 
       setNombre('');
       setRol('');
@@ -264,7 +335,7 @@ export default function InicioScreen() {
         ...resumen,
       }));
     } catch (error) {
-      console.error('RF08: error al cargar el resumen:', error);
+      log.error('RF08: error al cargar el resumen:', error);
 
       setErrorIndicadores(
         error?.message ||
@@ -275,8 +346,8 @@ export default function InicioScreen() {
     }
 
     /*
-     * RF08: consultar actividades pendientes por fecha prevista.
-     * No depende de citas ni de detalle_cita.
+     * RF08: actividades pendientes cuya cita es en los próximos
+     * tres días (fecha y hora de la cita).
      */
     setCargandoActividades(true);
     setErrorActividades('');
@@ -285,11 +356,19 @@ export default function InicioScreen() {
       const resultado =
         await controladorInicio.cargarProximasActividades();
 
-      setProximasActividades(
-        Array.isArray(resultado) ? resultado : []
-      );
+      const lista = Array.isArray(resultado) ? resultado : [];
+
+      setProximasActividades(lista);
+
+      // Recordatorio local 2 h antes de cada actividad/cita.
+      sincronizarRecordatorios(lista).catch((error) => {
+        log.warn(
+          'No se pudieron programar los recordatorios:',
+          error?.message ?? error
+        );
+      });
     } catch (error) {
-      console.error(
+      log.error(
         'RF08: error al consultar próximas actividades:',
         error
       );
@@ -329,7 +408,7 @@ export default function InicioScreen() {
         activas: resultado.activas,
       }));
     } catch (error) {
-      console.error(
+      log.error(
         'RF09: error al consultar atenciones activas:',
         error
       );
@@ -365,6 +444,68 @@ export default function InicioScreen() {
       },
     });
   }, []);
+
+  // Próximas actividades: la actividad ya tiene cita, así que no se
+  // abre "Programar cita"; se abre el modal para marcarla.
+  // Quita la actividad de la lista y refresca los contadores.
+  const quitarDeLista = useCallback((actividadId) => {
+    setProximasActividades((lista) =>
+      lista.filter((item) => String(item.actividad_id) !== String(actividadId))
+    );
+
+    controladorInicio
+      .cargarResumen()
+      .then((resumen) => setIndicadores((actuales) => ({ ...actuales, ...resumen })))
+      .catch((error) =>
+        log.warn('RF08: no se pudo actualizar el resumen:', error?.message)
+      );
+  }, []);
+
+  // Evolución: "Marcar como realizada" pide registrarla. Si se
+  // cancela, la actividad sigue pendiente (no se toca la lista).
+  const { abrir: abrirEvolucion, elemento: flujoEvolucion } = useFlujoEvolucion({
+    onRegistrada: (_resultado, contexto) => quitarDeLista(contexto?.actividadId),
+  });
+
+  const marcarActividad = useCallback(
+    async (estado, motivo) => {
+      const actividad = actividadModal;
+
+      if (!actividad?.cita?.cita_id) {
+        throw new Error('Esta actividad no tiene una cita vinculada.');
+      }
+
+      if (estado === 'Realizada') {
+        setActividadModal(null);
+        abrirEvolucion({
+          actividadIds: [actividad.actividad_id],
+          actividadId: actividad.actividad_id,
+          citaId: actividad.cita.cita_id,
+          atencionId: actividad.atencion_id ?? actividad?.atencion?.atencion_id ?? null,
+          descripcion: obtenerNombreActividad(actividad),
+          mascota: {
+            nombre: obtenerMascotaActividad(actividad)?.nombre,
+            especie: obtenerMascotaActividad(actividad)?.especie,
+            raza: obtenerMascotaActividad(actividad)?.raza,
+            numero_historia: actividad?.atencion?.numero_historia,
+          },
+        });
+        return;
+      }
+
+      await marcarActividadDeCitaControlador({
+        actividadId: actividad.actividad_id,
+        citaId: actividad.cita.cita_id,
+        estado,
+        motivo,
+      });
+
+      // Se refleja de inmediato: deja de estar pendiente.
+      setActividadModal(null);
+      quitarDeLista(actividad.actividad_id);
+    },
+    [actividadModal, abrirEvolucion, quitarDeLista]
+  );
 
   /*
    * RF02: verificar el acceso cuando Inicio recibe el foco.
@@ -415,7 +556,7 @@ export default function InicioScreen() {
 
       router.replace('/');
     } catch (error) {
-      console.error('Error al cerrar sesión:', error);
+      log.error('Error al cerrar sesión:', error);
       Alert.alert(
         'No se pudo cerrar sesión',
         'Intente nuevamente.'
@@ -474,7 +615,9 @@ export default function InicioScreen() {
   return (
     <View style={styles.container}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -489,7 +632,6 @@ export default function InicioScreen() {
         contentContainerStyle={styles.contenido}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.migaActiva}>Inicio</Text>
 
         {/* RF02: bienvenida compartida por ambos roles. */}
         <View style={styles.bienvenida}>
@@ -657,7 +799,8 @@ export default function InicioScreen() {
               </Text>
 
               <Text style={styles.descripcionProximas}>
-                Actividades pendientes de los próximos tres días.
+                Citas de los próximos tres días y actividades vencidas
+                sin marcar. Toca una para indicar si se realizó.
               </Text>
             </View>
           </View>
@@ -690,68 +833,146 @@ export default function InicioScreen() {
             </View>
           ) : proximasActividades.length === 0 ? (
             <Text style={styles.descripcionProximas}>
-              No hay actividades pendientes para los próximos tres días.
+              No hay citas en los próximos tres días ni actividades vencidas por marcar.
             </Text>
           ) : (
             proximasActividades.map((actividad) => {
               const mascota = obtenerMascotaActividad(actividad);
+              const propietario = mascota?.propietario;
+              const vencida = esVencida(actividad);
+              const urgente = vencida || esUrgente(actividad);
+              const textoCita = obtenerTextoCita(actividad);
+              const historia =
+                actividad.atencion?.numero_historia ||
+                mascota?.numero_historia;
 
               return (
                 <TouchableOpacity
                   key={actividad.actividad_id}
-                  style={styles.actividadProxima}
-                  onPress={() =>
-                    abrirActividadesPorEstado('Pendiente')
-                  }
+                  style={[
+                    styles.actividadProxima,
+                    urgente && styles.actividadUrgente,
+                  ]}
+                  onPress={() => setActividadModal(actividad)}
                   activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    vencida
+                      ? 'Actividad vencida: marcar si se realizó'
+                      : 'Marcar si la actividad se realizó'
+                  }
                 >
-                  <View style={styles.actividadProximaIcono}>
-                    <Text style={styles.actividadProximaIconoTexto}>
-                      ✓
+                  <View
+                    style={[
+                      styles.actividadProximaIcono,
+                      urgente && styles.iconoUrgente,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.actividadProximaIconoTexto,
+                        urgente && styles.textoUrgente,
+                      ]}
+                    >
+                      {urgente ? '!' : '✓'}
                     </Text>
                   </View>
 
                   <View style={styles.actividadProximaDatos}>
-                    <Text style={styles.nombreActividad}>
+                    <Text
+                      style={[
+                        styles.nombreActividad,
+                        urgente && styles.textoUrgente,
+                      ]}
+                    >
                       {obtenerNombreActividad(actividad)}
                     </Text>
 
-                    <Text style={styles.descripcionProximas}>
-                      Mascota: {mascota?.nombre || 'No disponible'}
-                    </Text>
-
-                    {mascota?.especie ? (
-                      <Text style={styles.descripcionProximas}>
-                        Especie: {mascota.especie}
+                    {/* Cita (fecha y hora) en primer lugar */}
+                    {textoCita ? (
+                      <Text
+                        style={[
+                          styles.textoConCita,
+                          urgente && styles.textoUrgente,
+                        ]}
+                      >
+                        📅 {textoCita}
                       </Text>
                     ) : null}
 
-                    <Text style={styles.descripcionProximas}>
-                      Historia:{' '}
-                      {actividad.atencion?.numero_historia ||
-                        mascota?.numero_historia ||
-                        'No indicada'}
-                    </Text>
+                    {mascota?.nombre || historia ? (
+                      <Text style={styles.descripcionProximas}>
+                        {[
+                          mascota?.nombre,
+                          mascota?.especie,
+                          historia ? `HC ${historia}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    ) : null}
 
-                    <Text style={styles.descripcionProximas}>
-                      Fecha prevista:{' '}
-                      {formatearFecha(actividad.fecha_prevista)}
-                    </Text>
+                    {propietario?.nombre ? (
+                      <Text style={styles.descripcionProximas}>
+                        {[
+                          `${propietario.nombre} ${propietario.apellido || ''}`.trim(),
+                          propietario.telefono,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </Text>
+                    ) : null}
 
-                    <Text style={styles.descripcionProximas}>
-                      Estado: {actividad.estado}
-                    </Text>
+                    {vencida ? (
+                      <Text style={styles.textoUrgente}>
+                        La fecha de la cita ya pasó
+                      </Text>
+                    ) : urgente ? (
+                      <Text style={styles.textoUrgente}>
+                        Falta menos de 1 día
+                      </Text>
+                    ) : null}
                   </View>
 
-                  <View style={styles.etiquetaActividad}>
-                    <Text style={styles.textoEtiquetaActividad}>
-                      Pendiente
+                  <View
+                    style={[
+                      styles.etiquetaActividad,
+                      vencida
+                        ? styles.etiquetaVencida
+                        : urgente
+                          ? styles.etiquetaUrgente
+                          : styles.etiquetaConCita,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.textoEtiquetaActividad,
+                        vencida
+                          ? styles.textoVencida
+                          : urgente
+                            ? styles.textoUrgente
+                            : styles.textoEtiquetaConCita,
+                      ]}
+                    >
+                      {vencida ? 'Vencido' : urgente ? 'Urgente' : 'Programada'}
                     </Text>
                   </View>
                 </TouchableOpacity>
               );
             })
           )}
+
+          {proximasActividades.length > 0 ? (
+            <TouchableOpacity
+              style={styles.botonIrCitas}
+              onPress={() => router.push('/citas')}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.textoBotonIrCitas}>
+                Ir al módulo Citas ›
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <View style={styles.pie}>
@@ -760,6 +981,25 @@ export default function InicioScreen() {
           </Text>
         </View>
       </ScrollView>
+
+      <ModalActividadInicio
+        visible={Boolean(actividadModal)}
+        vencida={esVencida(actividadModal)}
+        mascota={[
+          obtenerMascotaActividad(actividadModal)?.nombre,
+          actividadModal?.atencion?.numero_historia
+            ? `HC ${actividadModal.atencion.numero_historia}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        actividad={actividadModal ? obtenerNombreActividad(actividadModal) : ''}
+        fechaCita={obtenerTextoCita(actividadModal)}
+        onCerrar={() => setActividadModal(null)}
+        onMarcar={marcarActividad}
+      />
+
+      {flujoEvolucion}
 
       <MenuLateralDerecho
         visible={menuAbierto}
@@ -1186,6 +1426,49 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
 
+  actividadUrgente: {
+    borderColor: '#F3B4AE',
+    backgroundColor: '#FEF3F2',
+  },
+
+  iconoUrgente: {
+    backgroundColor: '#FEE4E2',
+  },
+
+  textoUrgente: {
+    color: '#B42318',
+    fontWeight: '700',
+  },
+
+  etiquetaUrgente: {
+    backgroundColor: '#FEE4E2',
+  },
+
+  // "Vencido": rojo intenso para distinguirlo de "Urgente".
+  etiquetaVencida: {
+    backgroundColor: '#DC2626',
+  },
+
+  textoVencida: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+
+  botonIrCitas: {
+    marginTop: 12,
+    alignSelf: 'flex-end',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#E8F5F1',
+  },
+
+  textoBotonIrCitas: {
+    color: '#12665E',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+
   actividadProxima: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1229,6 +1512,36 @@ const styles = StyleSheet.create({
     color: '#805C17',
     fontSize: 10,
     fontWeight: '800',
+  },
+
+  etiquetaConCita: {
+    backgroundColor: '#DCFCE7',
+  },
+
+  etiquetaSinCita: {
+    backgroundColor: '#FEF3C7',
+  },
+
+  textoEtiquetaConCita: {
+    color: '#166534',
+  },
+
+  textoEtiquetaSinCita: {
+    color: '#92400E',
+  },
+
+  textoConCita: {
+    color: '#166534',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+
+  textoSinCita: {
+    color: '#92400E',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
   },
 
   nombreActividad: {

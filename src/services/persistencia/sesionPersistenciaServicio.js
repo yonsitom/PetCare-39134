@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/persistencia/sesionPersistenciaServicio.js');
 // ============================================================
 // RF04: MANTENER ACTIVA LA SESIÓN
 // Servicio responsable de validar la sesión guardada.
@@ -8,7 +10,7 @@ async function invalidarSesionLocal(auth) {
   try {
     await auth.signOut({ scope: 'local' });
   } catch (error) {
-    console.error(
+    log.error(
       'RF04 - Error al limpiar la sesión:',
       error?.message || error
     );
@@ -109,7 +111,7 @@ export async function verificarSesionPersistida({
       usuario: datosUsuario.user,
     };
   } catch (error) {
-    console.error(
+    log.error(
       'RF04 - Error al verificar la sesión:',
       error?.message || error
     );

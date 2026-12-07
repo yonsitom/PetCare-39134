@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/administracion/detalleUsuario.jsx');
 
 import React, { useCallback, useEffect, useState } from 'react';
 
@@ -21,6 +23,14 @@ import {
 } from '../../services/administracion/usuariosService';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import {
+  esCorreoValido,
+  filtrarCelular,
+  filtrarDni,
+  validarCelular,
+  validarDni,
+} from '../../utils/validacionesComunes';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -171,7 +181,7 @@ export default function DetalleUsuario() {
         direccion: data.direccion || '',
       });
     } catch (error) {
-      console.error(
+      log.error(
         'Error al cargar el detalle del usuario:',
         error
       );
@@ -204,7 +214,12 @@ useEffect(() => {
   // CAMBIAR CAMPOS DEL FORMULARIO
   // ==========================================
 
-  const cambiarCampo = (campo, valor) => {
+  const cambiarCampo = (campo, valorEscrito) => {
+    // El DNI y el teléfono solo aceptan dígitos.
+    let valor = valorEscrito;
+    if (campo === 'dni') valor = filtrarDni(valorEscrito);
+    if (campo === 'telefono') valor = filtrarCelular(valorEscrito);
+
     setFormulario((anterior) => ({
       ...anterior,
       [campo]: valor,
@@ -248,11 +263,23 @@ useEffect(() => {
       return;
     }
 
+    const errorDni = validarDni(formulario.dni);
+    if (errorDni) {
+      Alert.alert('DNI inválido', errorDni);
+      return;
+    }
+
+    const errorTelefono = validarCelular(formulario.telefono, {
+      obligatorio: false,
+    });
+    if (errorTelefono) {
+      Alert.alert('Teléfono inválido', errorTelefono);
+      return;
+    }
+
     if (
       formulario.correo.trim() &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
-        formulario.correo.trim()
-      )
+      !esCorreoValido(formulario.correo.trim())
     ) {
       Alert.alert(
         'Correo inválido',
@@ -332,7 +359,7 @@ useEffect(() => {
         'Los datos del usuario se actualizaron correctamente.'
       );
     } catch (error) {
-      console.error(
+      log.error(
         'Error al actualizar el usuario:',
         error
       );
@@ -416,7 +443,7 @@ useEffect(() => {
           : 'La cuenta se desactivó correctamente.'
       );
     } catch (error) {
-      console.error(
+      log.error(
         `Error al ${
           estaActivando ? 'activar' : 'desactivar'
         } la cuenta:`,
@@ -565,7 +592,12 @@ useEffect(() => {
       />
 
       <EncabezadoPetCare
-        titulo="Datos de usuario"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Gestión de usuarios', ruta: '/administracion/gestionUsuario' },
+          { etiqueta: 'Datos del usuario' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -579,38 +611,10 @@ useEffect(() => {
         contentContainerStyle={styles.contenido}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.ruta}>
-          <TouchableOpacity
-            onPress={() => router.replace('/inicio')}
-          >
-            <Text style={styles.enlaceRuta}>Inicio</Text>
-          </TouchableOpacity>
-
-          <Text style={styles.separador}>{' / '}</Text>
-
-          <TouchableOpacity
-            onPress={() =>
-              router.replace('/administracion/administracion')
-            }
-          >
-            <Text style={styles.enlaceRuta}>
-              Administración
-            </Text>
-          </TouchableOpacity>
-        </View>
 
         {/* TÍTULO Y FLECHA DE REGRESO */}
         <View style={styles.filaTitulo}>
-          <TouchableOpacity
-            style={styles.botonRegresar}
-            onPress={volverAGestionUsuarios}
-            disabled={guardando}
-            accessibilityRole="button"
-            accessibilityLabel="Regresar a Gestión de usuarios"
-            activeOpacity={0.75}
-          >
-            <Text style={styles.iconoRegresar}>‹</Text>
-          </TouchableOpacity>
+          <BotonVolver onPress={volverAGestionUsuarios} disabled={guardando} />
 
           <Text style={styles.tituloPagina}>
             Datos de usuario

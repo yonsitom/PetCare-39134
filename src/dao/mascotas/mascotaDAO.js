@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/mascotas/mascotaDAO.js');
 
 import { supabase } from '../../services/supabase';
 
@@ -12,7 +14,8 @@ const relacionPropietario = `
     nombre,
     documento_identidad,
     telefono,
-    correo
+    correo,
+    estado
   )
 `;
 
@@ -75,7 +78,7 @@ export async function consultarMascotas() {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error('Error al consultar mascotas:', error);
+    log.error('Error al consultar mascotas:', error);
     throw error;
   }
 
@@ -105,7 +108,7 @@ export async function buscarMascotas(termino) {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error('Error al buscar mascotas:', error);
+    log.error('Error al buscar mascotas:', error);
     throw error;
   }
 
@@ -129,7 +132,7 @@ export async function consultarMascotaPorId(numeroHistoria) {
     .maybeSingle();
 
   if (error) {
-    console.error('Error al consultar la mascota:', error);
+    log.error('Error al consultar la mascota:', error);
     throw error;
   }
 
@@ -147,7 +150,7 @@ export async function consultarPropietariosParaMascota() {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'Error al consultar propietarios para mascota:',
       error
     );
@@ -168,7 +171,7 @@ export async function consultarPropietarios() {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error('Error al consultar propietarios:', error);
+    log.error('Error al consultar propietarios:', error);
     throw error;
   }
 
@@ -228,7 +231,7 @@ export async function registrarMascota(datos) {
     .single();
 
   if (error) {
-    console.error('Error al registrar la mascota:', error);
+    log.error('Error al registrar la mascota:', error);
     throw error;
   }
 
@@ -294,7 +297,7 @@ export async function actualizarMascota(numeroHistoria, datos) {
     .single();
 
   if (error) {
-    console.error('Error al actualizar la mascota:', error);
+    log.error('Error al actualizar la mascota:', error);
     throw error;
   }
 
@@ -320,7 +323,7 @@ export async function desactivarMascota(numeroHistoria) {
     .single();
 
   if (error) {
-    console.error('Error al desactivar la mascota:', error);
+    log.error('Error al desactivar la mascota:', error);
     throw error;
   }
 
@@ -347,7 +350,7 @@ export async function consultarMascotasPorPropietario(
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'Error al consultar mascotas por propietario:',
       error
     );
@@ -372,7 +375,7 @@ export async function consultarMascotasAdministracionDAO() {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'Error al consultar mascotas para administración:',
       error
     );
@@ -406,7 +409,7 @@ export async function buscarMascotasAdministracionDAO(termino) {
     .order('nombre', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'Error al buscar mascotas para administración:',
       error
     );
@@ -449,7 +452,7 @@ export async function cambiarEstadoMascotaDAO({
     .maybeSingle();
 
   if (error) {
-    console.error(
+    log.error(
       'Error al cambiar el estado de la mascota:',
       error
     );

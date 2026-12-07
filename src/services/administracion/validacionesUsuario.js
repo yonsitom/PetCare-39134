@@ -1,3 +1,4 @@
+import { esCelularValido, esCorreoValido, esDniValido } from '../../utils/validacionesComunes';
 /**
  * RF44 - Administración de usuarios
  * Servicio de validación del formulario de usuario.
@@ -36,20 +37,20 @@ export function validarFormularioUsuario(formulario) {
   // DNI obligatorio y compuesto por exactamente ocho dígitos
   if (!dni.trim()) {
     errores.dni = 'Ingresa el DNI del usuario.';
-  } else if (!/^\d{8}$/.test(dni.trim())) {
+  } else if (!esDniValido(dni.trim())) {
     errores.dni = 'El DNI debe contener exactamente 8 dígitos.';
   }
 
   // Correo obligatorio y con formato válido
   if (!correo.trim()) {
     errores.correo = 'Ingresa el correo electrónico.';
-  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo.trim())) {
+  } else if (!esCorreoValido(correo.trim())) {
     errores.correo = 'Ingresa un correo electrónico válido.';
   }
 
   // Teléfono opcional; si se ingresa, debe comenzar con 9
   // y contener exactamente nueve dígitos.
-  if (telefono.trim() && !/^9\d{8}$/.test(telefono.trim())) {
+  if (telefono.trim() && !esCelularValido(telefono.trim())) {
     errores.telefono =
       'El celular debe tener 9 dígitos y comenzar con 9.';
   }

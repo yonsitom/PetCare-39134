@@ -127,13 +127,14 @@ describe('Validaciones de propietarios — RF12', () => {
   test('CP11: informa todos los campos obligatorios inválidos', () => {
     const resultado = validarDatosPropietario({});
 
+    // El correo es opcional (cambio de regla en RF12): si viene vacío
+    // no se reporta como error; solo se valida cuando se escribe.
     expect(resultado.valido).toBe(false);
     expect(resultado.errores).toEqual({
       nombre: 'Ingrese los nombres del propietario.',
       apellido: 'Ingrese los apellidos del propietario.',
       documento_identidad: 'El DNI debe contener 8 dígitos.',
       telefono: 'Ingrese un celular válido de 9 dígitos.',
-      correo: 'Ingrese un correo electrónico válido.',
     });
   });
 
@@ -144,5 +145,15 @@ describe('Validaciones de propietarios — RF12', () => {
     expect(resultado.errores.nombre).toBe(
       'Ingrese los nombres del propietario.'
     );
+  });
+
+  test('CP13: acepta un propietario sin correo (campo opcional)', () => {
+    const resultado = validarDatosPropietario({
+      ...datosValidos,
+      correo: '   ',
+    });
+
+    expect(resultado.valido).toBe(true);
+    expect(resultado.errores.correo).toBeUndefined();
   });
 });

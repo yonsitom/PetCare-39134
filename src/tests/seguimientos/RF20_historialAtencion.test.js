@@ -92,7 +92,15 @@ describe('RF20 - Consultar historial de atención de una mascota', () => {
       { ascending: false }
     );
 
-    expect(resultado).toEqual(atenciones);
+    // El DAO agrega a cada atención la mascota relacionada y su nombre
+    // para que la vista de historial no tenga que resolver la relación.
+    expect(resultado).toEqual(
+      atenciones.map((atencion) => ({
+        ...atencion,
+        mascota: null,
+        nombre_mascota: '',
+      }))
+    );
     expect(resultado).toHaveLength(3);
     expect(resultado[0].atencion_id).toBe(3);
   });
@@ -110,6 +118,33 @@ describe('RF20 - Consultar historial de atención de una mascota', () => {
 
     expect(resultado).toEqual([]);
     expect(resultado).toHaveLength(0);
+  });
+
+  test('CP07 - Incluye el nombre de la mascota relacionada en cada atención', async () => {
+    const consulta = crearConsultaSimulada({
+      data: [
+        {
+          atencion_id: 5,
+          numero_historia: 'HC002',
+          fecha_inicio: '2026-11-02T10:00:00',
+          estado: 'Activa',
+          observaciones: 'Control',
+          mascotas: [{ numero_historia: 'HC002', nombre: 'Firulais' }],
+        },
+      ],
+      error: null,
+    });
+
+    supabase.from.mockReturnValue(consulta);
+
+    const resultado =
+      await consultarHistorialAtencionesPorMascota('HC002');
+
+    expect(resultado[0].mascota).toEqual({
+      numero_historia: 'HC002',
+      nombre: 'Firulais',
+    });
+    expect(resultado[0].nombre_mascota).toBe('Firulais');
   });
 
   test('CP03 - La búsqueda sin coincidencias devuelve una lista vacía', async () => {

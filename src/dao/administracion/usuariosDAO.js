@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/administracion/usuariosDAO.js');
 
 /**
  * PETCARE - DAO DE USUARIOS
@@ -29,7 +31,7 @@ export async function consultarUsuariosDAO() {
     .order('fecha_registro', { ascending: false });
 
   if (error) {
-    console.error('[CUS44] Error consultando perfiles:', error);
+    log.error('[CUS44] Error consultando perfiles:', error);
     throw error;
   }
 
@@ -41,13 +43,13 @@ export async function consultarUsuariosDAO() {
     return conteos;
   }, {});
 
-  console.log('========== DIAGNÓSTICO CUS44 ==========');
-  console.log('Total de usuarios recibidos:', usuarios.length);
-  console.log('Conteo por estado original:', conteosEstado);
-  console.log('Estados recibidos:', usuarios.map(
+  log.debug('========== DIAGNÓSTICO CUS44 ==========');
+  log.debug('Total de usuarios recibidos:', usuarios.length);
+  log.debug('Conteo por estado original:', conteosEstado);
+  log.debug('Estados recibidos:', usuarios.map(
     (usuario) => usuario.estado_cuenta
   ));
-  console.log('=======================================');
+  log.debug('=======================================');
 
   return usuarios;
 }

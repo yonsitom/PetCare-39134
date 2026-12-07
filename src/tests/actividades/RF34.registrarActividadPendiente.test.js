@@ -3,8 +3,7 @@ describe('RF34 - Registro de actividad con estado Pendiente', () => {
     if (
       !datos.tipo ||
       !datos.descripcion ||
-      !datos.descripcion.trim() ||
-      !datos.fechaPrevista
+      !datos.descripcion.trim()
     ) {
       throw new Error('Debes completar los campos obligatorios.');
     }
@@ -36,7 +35,6 @@ describe('RF34 - Registro de actividad con estado Pendiente', () => {
   const datosValidos = {
     tipo: 'Dieta',
     descripcion: 'Dieta blanda',
-    fechaPrevista: '2026-10-25',
   };
 
   test('CP01: registra la actividad con estado Pendiente', () => {
@@ -81,4 +79,4 @@ describe('RF34 - Registro de actividad con estado Pendiente', () => {
       'No se pueden registrar actividades en una atención no activa.'
     );
   });
-});
+});

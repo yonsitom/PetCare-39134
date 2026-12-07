@@ -1,6 +1,7 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/mascotas/fichaMascota.jsx');
 
 // src/app/mascotas/fichaMascota.jsx
-// RF20: Consultar historial de atención de una mascota.
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -24,8 +25,8 @@ import { supabase } from '../../services/supabase';
 import { consultarMascotaPorId } from '../../dao/mascotas/mascotaDAO';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
-// Colores compartidos con las demás pantallas de PetCare.
 const C = {
   primario: '#187C72',
   primarioOscuro: '#12665E',
@@ -36,10 +37,8 @@ const C = {
   borde: '#DCE5E5',
   verdeFondo: '#E4F3F0',
   error: '#B42318',
-  errorFondo: '#FEF3F2',
 };
 
-// Muestra un texto alternativo cuando el dato está vacío.
 function mostrarDato(valor) {
   if (
     valor === null ||
@@ -52,7 +51,6 @@ function mostrarDato(valor) {
   return String(valor);
 }
 
-// Obtiene el nombre completo del propietario asociado a la mascota.
 function obtenerNombrePropietario(mascota) {
   const p = mascota?.propietarios;
 
@@ -64,7 +62,6 @@ function obtenerNombrePropietario(mascota) {
     .trim() || 'No registrado';
 }
 
-// Calcula la edad a partir de la fecha de nacimiento.
 function calcularEdad(fechaNacimiento) {
   if (!fechaNacimiento) return 'No registrada';
 
@@ -102,7 +99,6 @@ function calcularEdad(fechaNacimiento) {
   return `${dias} ${dias === 1 ? 'día' : 'días'}`;
 }
 
-// Presenta las fechas en formato legible para el usuario.
 function formatearFecha(fecha) {
   if (!fecha) return 'No registrada';
 
@@ -119,7 +115,6 @@ function formatearFecha(fecha) {
   });
 }
 
-// Componente reutilizable para mostrar un dato de la ficha.
 function Campo({ etiqueta, valor }) {
   return (
     <View style={styles.campo}>
@@ -129,7 +124,6 @@ function Campo({ etiqueta, valor }) {
   );
 }
 
-// Sección reutilizable con título y tarjeta de contenido.
 function Seccion({ titulo, children }) {
   return (
     <View style={styles.seccion}>
@@ -140,15 +134,12 @@ function Seccion({ titulo, children }) {
 }
 
 export default function FichaMascotaScreen() {
-  // Parámetros recibidos al abrir la ficha de una mascota.
   const { numeroHistoria, exito } = useLocalSearchParams();
 
-  // Estados de la ficha.
   const [mascota, setMascota] = useState(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
 
-  // Estados del menú lateral compartido.
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [nombreUsuario, setNombreUsuario] = useState('Usuario');
   const [rolUsuario, setRolUsuario] = useState('');
@@ -173,7 +164,7 @@ export default function FichaMascotaScreen() {
           .single();
 
         if (errorPerfil) {
-          console.error(
+          log.error(
             'Error al consultar el perfil:',
             errorPerfil.message
           );
@@ -185,7 +176,7 @@ export default function FichaMascotaScreen() {
           setRolUsuario(data.rol || '');
         }
       } catch (e) {
-        console.error('Error al cargar el perfil:', e);
+        log.error('Error al cargar el perfil:', e);
       }
     }
 
@@ -221,7 +212,7 @@ export default function FichaMascotaScreen() {
         setMascota(resultado);
       }
     } catch (e) {
-      console.error('Error al cargar ficha de mascota:', e);
+      log.error('Error al cargar ficha de mascota:', e);
       setError('No se pudo cargar la ficha. Inténtalo nuevamente.');
     } finally {
       setCargando(false);
@@ -247,7 +238,6 @@ export default function FichaMascotaScreen() {
     });
   };
 
-  // Obtiene los datos del propietario y el estado de la mascota.
   const nombrePropietario = obtenerNombrePropietario(mascota);
   const estado = String(mascota?.estado || 'Activo');
   const inactiva = estado.toLowerCase() === 'inactivo';
@@ -277,7 +267,7 @@ export default function FichaMascotaScreen() {
       setMenuAbierto(false);
       router.replace('/');
     } catch (e) {
-      console.error('Error al cerrar sesión:', e);
+      log.error('Error al cerrar sesión:', e);
 
       Alert.alert(
         'Error',
@@ -305,25 +295,6 @@ export default function FichaMascotaScreen() {
     });
   };
 
-  // RF20: abre el historial de atenciones de esta mascota.
-  const abrirHistorial = () => {
-    if (!mascota?.numero_historia) {
-      Alert.alert(
-        'Historial no disponible',
-        'La mascota no tiene número de historia clínica.'
-      );
-      return;
-    }
-
-    router.push({
-      pathname: '/mascotas/historiaMascota',
-      params: {
-        numeroHistoria: String(mascota.numero_historia),
-        nombre: String(mascota.nombre || ''),
-      },
-    });
-  };
-
   // Pantalla de carga.
   if (cargando) {
     return (
@@ -334,7 +305,11 @@ export default function FichaMascotaScreen() {
         />
 
         <EncabezadoPetCare
-          titulo="PetCare"
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Mascotas', ruta: '/mascotas' },
+            { etiqueta: 'Ficha de la mascota' },
+          ]}
           onAbrirMenu={() => setMenuAbierto(true)}
           onAbrirNotificaciones={() =>
             Alert.alert(
@@ -372,7 +347,11 @@ export default function FichaMascotaScreen() {
         />
 
         <EncabezadoPetCare
-          titulo="PetCare"
+          migas={[
+            { etiqueta: 'Inicio', ruta: '/inicio' },
+            { etiqueta: 'Mascotas', ruta: '/mascotas' },
+            { etiqueta: 'Ficha de la mascota' },
+          ]}
           onAbrirMenu={() => setMenuAbierto(true)}
           onAbrirNotificaciones={() =>
             Alert.alert(
@@ -431,9 +410,12 @@ export default function FichaMascotaScreen() {
         backgroundColor={C.blanco}
       />
 
-      {/* Encabezado común de PetCare y acceso al menú lateral. */}
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mascotas', ruta: '/mascotas' },
+          { etiqueta: 'Ficha de la mascota' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -450,20 +432,9 @@ export default function FichaMascotaScreen() {
         {/* Título con flecha y botón de edición. */}
         <View style={styles.encabezado}>
           <View style={styles.encabezadoTexto}>
-            <Text style={styles.migas}>
-              Inicio / Mascotas / Ficha
-            </Text>
 
             <View style={styles.filaTitulo}>
-              <TouchableOpacity
-                style={styles.botonVolver}
-                onPress={volver}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel="Volver a la pantalla anterior"
-              >
-                <Text style={styles.flecha}>‹</Text>
-              </TouchableOpacity>
+              <BotonVolver onPress={volver} />
 
               <Text style={styles.titulo}>
                 Ficha de mascota
@@ -480,7 +451,6 @@ export default function FichaMascotaScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* Aviso de registro exitoso. */}
         {exito === '1' && (
           <View style={styles.alertaExito}>
             <Text style={styles.textoExito}>
@@ -539,31 +509,6 @@ export default function FichaMascotaScreen() {
             </View>
           </View>
         </View>
-
-        {/* RF20: acceso al historial de atenciones de la mascota. */}
-        <TouchableOpacity
-          style={styles.botonHistorial}
-          onPress={abrirHistorial}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="Consultar historial de atenciones"
-        >
-          <View style={styles.contenidoBotonHistorial}>
-            <Text style={styles.iconoHistorial}>▤</Text>
-
-            <View style={styles.textosBotonHistorial}>
-              <Text style={styles.tituloBotonHistorial}>
-                Historial de atenciones
-              </Text>
-
-              <Text style={styles.subtituloBotonHistorial}>
-                Consultar las atenciones registradas de esta mascota
-              </Text>
-            </View>
-
-            <Text style={styles.flechaHistorial}>›</Text>
-          </View>
-        </TouchableOpacity>
 
         {/* Información general de la mascota. */}
         <Seccion titulo="INFORMACIÓN GENERAL">
@@ -666,11 +611,9 @@ export default function FichaMascotaScreen() {
           Información correspondiente al registro de la mascota.
         </Text>
 
-        {/* Espacio al final para que el contenido no quede pegado al borde. */}
         <View style={styles.espacioFinal} />
       </ScrollView>
 
-      {/* Menú lateral compartido con las demás pantallas. */}
       <MenuLateralDerecho
         visible={menuAbierto}
         onCerrar={() => setMenuAbierto(false)}
@@ -1035,57 +978,5 @@ const styles = StyleSheet.create({
   textoBotonSecundario: {
     color: C.primario,
     fontWeight: '700',
-  },
-
-  // RF20: botón para consultar el historial clínico.
-  botonHistorial: {
-    backgroundColor: C.blanco,
-    borderWidth: 1,
-    borderColor: C.borde,
-    borderRadius: 14,
-    paddingHorizontal: 15,
-    paddingVertical: 16,
-    marginBottom: 22,
-  },
-
-  contenidoBotonHistorial: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-
-  iconoHistorial: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: C.verdeFondo,
-    color: C.primario,
-    fontSize: 26,
-    textAlign: 'center',
-    textAlignVertical: 'center',
-    overflow: 'hidden',
-  },
-
-  textosBotonHistorial: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  tituloBotonHistorial: {
-    color: C.texto,
-    fontSize: 15,
-    fontWeight: '800',
-  },
-
-  subtituloBotonHistorial: {
-    color: C.secundario,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 4,
-  },
-
-  flechaHistorial: {
-    color: C.primario,
-    fontSize: 28,
   },
 });

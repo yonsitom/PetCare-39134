@@ -4,6 +4,7 @@ import {
   Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -15,7 +16,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { supabase } from '../../services/supabase';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
-import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 import { registrarMedicamento as crearMedicamento } from '../../services/administracion/medicamentosService';
 
 const CATEGORIAS = ['Medicamento', 'Vacuna'];
@@ -30,6 +31,10 @@ export default function RegistrarMedicamento() {
   const [errores, setErrores] = useState({});
   const [guardando, setGuardando] = useState(false);
   const [verificandoAcceso, setVerificandoAcceso] = useState(true);
+
+  // Estado del modal de confirmación.
+  const [modalExitoVisible, setModalExitoVisible] = useState(false);
+  const [mensajeExito, setMensajeExito] = useState('');
 
   // RF: validar que solo un administrador activo acceda al registro.
   useFocusEffect(
@@ -131,19 +136,10 @@ export default function RegistrarMedicamento() {
         categoria,
       });
 
-      Alert.alert(
-        'Registro exitoso',
-        `Se registró el medicamento "${nuevoMedicamento.nombre_medicamento}".`,
-        [
-          {
-            text: 'Aceptar',
-            onPress: () =>
-              router.replace({
-                pathname: '/medicamentosAdmin/medicamentos',
-              }),
-          },
-        ]
+      setMensajeExito(
+        `Se registró el medicamento "${nuevoMedicamento.nombre_medicamento}".`
       );
+      setModalExitoVisible(true);
     } catch (error) {
       Alert.alert(
         'No se pudo registrar',
@@ -175,27 +171,39 @@ export default function RegistrarMedicamento() {
 
   return (
     <View style={styles.contenedor}>
-      <EncabezadoPetCare />
+      <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Medicamentos', ruta: '/medicamentosAdmin/medicamentos' },
+          { etiqueta: 'Agregar medicamento' },
+        ]}
+      />
 
       <View style={styles.contenido}>
         <ScrollView
           style={styles.areaFormulario}
+          showsVerticalScrollIndicator
           contentContainerStyle={styles.contenidoScroll}
           keyboardShouldPersistTaps="handled"
         >
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           >
-            <Text style={styles.miga}>
-              Administración / Medicamentos / Registrar
-            </Text>
+            {/* Título con la flecha de regreso al lado (como el resto). */}
+            <View style={styles.filaTitulo}>
+              <BotonVolver
+                onPress={() => router.replace('/medicamentosAdmin/medicamentos')}
+                disabled={guardando}
+              />
 
-            <Text style={styles.titulo}>Agregar nuevo medicamento</Text>
-
-            <Text style={styles.descripcion}>
-              Complete los datos para incorporar un medicamento al catálogo
-              de PetCare.
-            </Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.titulo}>Agregar medicamento</Text>
+                <Text style={styles.descripcion}>
+                  Completa los datos para agregarlo al catálogo.
+                </Text>
+              </View>
+            </View>
 
             <View style={styles.tarjeta}>
               <Text style={styles.etiqueta}>
@@ -327,13 +335,14 @@ export default function RegistrarMedicamento() {
                 </Text>
               </View>
 
+              {/* Solo dos acciones: Cancelar y Guardar. */}
               <View style={styles.botones}>
                 <TouchableOpacity
                   style={styles.botonSecundario}
-                  onPress={limpiarFormulario}
+                  onPress={() => router.replace('/medicamentosAdmin/medicamentos')}
                   disabled={guardando}
                 >
-                  <Text style={styles.textoBotonSecundario}>Limpiar</Text>
+                  <Text style={styles.textoBotonSecundario}>Cancelar</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -347,45 +356,74 @@ export default function RegistrarMedicamento() {
                   {guardando ? (
                     <ActivityIndicator color="#ffffff" />
                   ) : (
-                    <Text style={styles.textoBotonPrincipal}>
-                      Guardar medicamento
-                    </Text>
+                    <Text style={styles.textoBotonPrincipal}>Guardar</Text>
                   )}
                 </TouchableOpacity>
               </View>
-
-              <TouchableOpacity
-                style={styles.botonCancelar}
-                onPress={() => router.back()}
-                disabled={guardando}
-              >
-                <Text style={styles.textoCancelar}>Cancelar y volver</Text>
-              </TouchableOpacity>
             </View>
           </KeyboardAvoidingView>
         </ScrollView>
-
-        <MenuLateralDerecho />
       </View>
+
+      {/* Modal personalizado de confirmación de registro. */}
+      <Modal
+        visible={modalExitoVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {}}
+      >
+        <View style={styles.modalFondo}>
+          <View style={styles.modalTarjeta}>
+            <View style={styles.modalIconoExito}>
+              <Text style={styles.modalCheck}>✓</Text>
+            </View>
+
+            <Text style={styles.modalTitulo}>¡Registro exitoso!</Text>
+
+            <Text style={styles.modalMensaje}>{mensajeExito}</Text>
+
+            <TouchableOpacity
+              style={styles.modalBoton}
+              activeOpacity={0.85}
+              onPress={() => {
+                setModalExitoVisible(false);
+                router.replace('/medicamentosAdmin/medicamentos');
+              }}
+            >
+              <Text style={styles.modalTextoBoton}>Aceptar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  filaTitulo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
   contenedor: {
     flex: 1,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#F4F7F7',
   },
   contenido: {
     flex: 1,
-    flexDirection: 'row',
+    minHeight: 0,
   },
   areaFormulario: {
     flex: 1,
+    minHeight: 0,
   },
   contenidoScroll: {
-    padding: 24,
+    padding: 18,
     paddingBottom: 40,
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
   },
   cargando: {
     flex: 1,
@@ -404,32 +442,30 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   titulo: {
-    fontSize: 27,
-    fontWeight: '700',
-    color: '#0f172a',
-    marginBottom: 8,
+    fontSize: 23,
+    fontWeight: '800',
+    color: '#153A36',
   },
   descripcion: {
-    fontSize: 15,
-    lineHeight: 22,
-    color: '#64748b',
-    marginBottom: 24,
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 3,
   },
   tarjeta: {
     backgroundColor: '#ffffff',
-    borderRadius: 14,
-    padding: 24,
+    borderRadius: 16,
+    padding: 18,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#E1E9E7',
     maxWidth: 760,
     width: '100%',
     alignSelf: 'center',
   },
   etiqueta: {
-    color: '#334155',
-    fontWeight: '600',
-    fontSize: 14,
-    marginTop: 16,
+    color: '#203432',
+    fontWeight: '700',
+    fontSize: 13,
+    marginTop: 14,
     marginBottom: 8,
   },
   obligatorio: {
@@ -439,11 +475,11 @@ const styles = StyleSheet.create({
     width: '100%',
     minHeight: 46,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 8,
+    borderColor: '#DCE6E4',
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    color: '#0f172a',
+    color: '#203432',
     backgroundColor: '#ffffff',
     fontSize: 15,
   },
@@ -471,13 +507,13 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#DCE6E4',
     borderRadius: 9,
     minWidth: 150,
   },
   opcionSeleccionada: {
-    borderColor: '#2563eb',
-    backgroundColor: '#eff6ff',
+    borderColor: '#12665E',
+    backgroundColor: '#E8F5F1',
   },
   radio: {
     width: 18,
@@ -490,30 +526,30 @@ const styles = StyleSheet.create({
     marginRight: 9,
   },
   radioSeleccionado: {
-    borderColor: '#2563eb',
+    borderColor: '#12665E',
   },
   radioInterior: {
     width: 9,
     height: 9,
     borderRadius: 5,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#12665E',
   },
   textoOpcion: {
     color: '#475569',
     fontSize: 14,
   },
   textoOpcionSeleccionada: {
-    color: '#1d4ed8',
+    color: '#0F5A53',
     fontWeight: '600',
   },
   nota: {
-    backgroundColor: '#eff6ff',
-    borderRadius: 8,
+    backgroundColor: '#E8F5F1',
+    borderRadius: 12,
     padding: 12,
     marginTop: 24,
   },
   textoNota: {
-    color: '#1e40af',
+    color: '#12665E',
     fontSize: 13,
     lineHeight: 20,
   },
@@ -521,14 +557,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'flex-end',
-    gap: 12,
-    marginTop: 28,
+    gap: 10,
+    marginTop: 22,
   },
   botonPrincipal: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#12665E',
     paddingHorizontal: 20,
     minHeight: 46,
-    borderRadius: 8,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -543,15 +579,15 @@ const styles = StyleSheet.create({
   botonSecundario: {
     backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#DCE6E4',
     paddingHorizontal: 20,
     minHeight: 46,
-    borderRadius: 8,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
   textoBotonSecundario: {
-    color: '#334155',
+    color: '#203432',
     fontWeight: '600',
   },
   botonCancelar: {
@@ -563,5 +599,73 @@ const styles = StyleSheet.create({
   textoCancelar: {
     color: '#475569',
     fontWeight: '600',
+  },
+
+  // Estilos del modal de confirmación.
+  modalFondo: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalTarjeta: {
+    width: '100%',
+    maxWidth: 390,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    paddingHorizontal: 25,
+    paddingTop: 30,
+    paddingBottom: 24,
+    alignItems: 'center',
+    elevation: 12,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+  },
+  modalIconoExito: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#E8F6EC',
+    borderWidth: 1,
+    borderColor: '#B8E5C5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  modalCheck: {
+    color: '#25834B',
+    fontSize: 39,
+    fontWeight: '800',
+    lineHeight: 45,
+  },
+  modalTitulo: {
+    color: '#203432',
+    fontSize: 20,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  modalMensaje: {
+    color: '#64748B',
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginTop: 10,
+    marginBottom: 24,
+  },
+  modalBoton: {
+    width: '100%',
+    minHeight: 47,
+    borderRadius: 11,
+    backgroundColor: '#12665E',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalTextoBoton: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

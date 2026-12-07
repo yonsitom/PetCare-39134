@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/administracion/administracion.jsx');
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
@@ -12,6 +14,7 @@ import { supabase } from '../../services/supabase';
 
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 import TarjetaGestion from '../../components/administracion/TarjetaGestion';
 import { administracionStyles as styles } from '../../styles/administracionStyles';
 
@@ -43,7 +46,7 @@ export default function AdministracionScreen() {
       .select(columnaEstado);
 
     if (error) {
-      console.error(`Error al consultar ${tabla}:`, error.message);
+      log.error(`Error al consultar ${tabla}:`, error.message);
       throw error;
     }
 
@@ -51,12 +54,16 @@ export default function AdministracionScreen() {
 
     return {
       total: registros.length,
-      activos: registros.filter(
-        (registro) => registro[columnaEstado] === 'Activo'
-      ).length,
-      inactivos: registros.filter(
-        (registro) => registro[columnaEstado] === 'Inactivo'
-      ).length,
+      // Acepta texto ('Activo'/'Inactivo') o booleano (medicamentos.activo).
+      activos: registros.filter((registro) => {
+        const valor = registro[columnaEstado];
+        return valor === true || String(valor).trim().toLowerCase().startsWith('activ');
+      }).length,
+      inactivos: registros.filter((registro) => {
+        const valor = registro[columnaEstado];
+        const texto = String(valor).trim().toLowerCase();
+        return valor === false || texto.startsWith('inactiv') || texto.startsWith('desactiv');
+      }).length,
     };
   };
 
@@ -94,7 +101,7 @@ export default function AdministracionScreen() {
             : anteriores.medicamentos,
       }));
     } catch (error) {
-      console.error('Error al cargar los indicadores:', error);
+      log.error('Error al cargar los indicadores:', error);
     } finally {
       setCargandoIndicadores(false);
     }
@@ -154,7 +161,7 @@ export default function AdministracionScreen() {
 
       await cargarIndicadores();
     } catch (error) {
-      console.error('Error al validar el perfil:', error);
+      log.error('Error al validar el perfil:', error);
       router.replace('/');
     }
   }, [cargarIndicadores]);
@@ -181,7 +188,7 @@ export default function AdministracionScreen() {
       router.replace('/');
     } catch (error) {
       Alert.alert('Error', 'No se pudo cerrar la sesión.');
-      console.error('Error al cerrar sesión:', error);
+      log.error('Error al cerrar sesión:', error);
     }
   };
 
@@ -193,40 +200,31 @@ export default function AdministracionScreen() {
       />
 
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
       />
 
+      {/* flex: 1 -> la lista tiene alto definido y se puede
+          desplazar (en web, sin esto, el panel no hacía scroll). */}
       <ScrollView
+        style={{ flex: 1 }}
         contentContainerStyle={styles.contenido}
-        showsVerticalScrollIndicator={false}
+        showsVerticalScrollIndicator
       >
-        {/* Ruta de navegación */}
-        <View style={styles.ruta}>
-          <Text style={styles.textoRuta}>Inicio</Text>
-          <Text style={styles.separadorRuta}> / </Text>
-          <Text style={styles.rutaActual}>Administración</Text>
-        </View>
 
-        {/* Encabezado de la pantalla */}
+        {/* Encabezado: flecha de volver al lado del título (como el
+            resto de pantallas). Se quitaron las iniciales del usuario. */}
         <View style={styles.encabezadoSeccion}>
-          <View style={styles.filaTitulo}>
-            <View>
+          <View style={[styles.filaTitulo, { justifyContent: 'flex-start' }]}>
+            <BotonVolver onPress={() => router.replace('/inicio')} />
+
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.tituloPagina}>Administración</Text>
               <Text style={styles.subtituloPagina}>
                 Gestiona la información del sistema PetCare.
-              </Text>
-            </View>
-
-            <View style={styles.iconoUsuario}>
-              <Text style={styles.textoIconoUsuario}>
-                {nombreUsuario
-                  ? nombreUsuario
-                      .trim()
-                      .split(/\s+/)
-                      .slice(0, 2)
-                      .map((parte) => parte.charAt(0).toUpperCase())
-                      .join('')
-                  : 'U'}
               </Text>
             </View>
           </View>
@@ -322,10 +320,9 @@ export default function AdministracionScreen() {
       {/* Menú lateral */}
       <MenuLateralDerecho
         visible={menuAbierto}
-        onClose={() => setMenuAbierto(false)}
-        nombre={nombreUsuario}
-        rol={rolUsuario}
-        estadoCuenta={estadoCuenta}
+        onCerrar={() => setMenuAbierto(false)}
+        nombreUsuario={nombreUsuario}
+        rolUsuario={rolUsuario}
         onCerrarSesion={cerrarSesion}
       />
     </SafeAreaView>

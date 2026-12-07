@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/medicamentosAdmin/detalleMedicamento.jsx');
 
 import React, { useCallback, useState } from 'react';
 import {
@@ -21,6 +23,7 @@ import {
   desactivarMedicamento,
   reactivarMedicamento,
 } from '../../services/administracion/medicamentosService';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 const C = {
   primario: '#187C72',
@@ -129,7 +132,7 @@ export default function DetalleMedicamento() {
 
       setMedicamento(resultado);
     } catch (e) {
-      console.error('Error al consultar el medicamento:', e);
+      log.error('Error al consultar el medicamento:', e);
       setError(
         e?.message || 'No se pudo cargar la información del medicamento.'
       );
@@ -150,7 +153,7 @@ export default function DetalleMedicamento() {
             await cargarDetalle();
           }
         } catch (e) {
-          console.error('Error al inicializar detalle:', e);
+          log.error('Error al inicializar detalle:', e);
           if (activo) {
             setError(e?.message || 'No se pudo cargar la pantalla.');
             setCargando(false);
@@ -213,7 +216,7 @@ export default function DetalleMedicamento() {
           : 'El medicamento se reactivó correctamente.'
       );
     } catch (e) {
-      console.error('Error al cambiar el estado:', e);
+      log.error('Error al cambiar el estado:', e);
 
       setModalVisible(false);
 
@@ -266,45 +269,21 @@ export default function DetalleMedicamento() {
       <StatusBar barStyle="dark-content" backgroundColor={C.blanco} />
 
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Medicamentos', ruta: '/medicamentosAdmin/medicamentos' },
+          { etiqueta: 'Detalle' },
+        ]}
         nombreUsuario={nombreUsuario}
         rolUsuario={rolUsuario}
         onAbrirMenu={() => setMenuAbierto(true)}
       />
 
       <View style={styles.contenido}>
-        <View style={styles.migas}>
-          <Text
-            style={styles.enlaceMiga}
-            onPress={() => router.replace('/inicio')}
-          >
-            Inicio
-          </Text>
-          <Text style={styles.separador}> / </Text>
-          <Text
-            style={styles.enlaceMiga}
-            onPress={() => router.replace('/administracion/administracion')}
-          >
-            Administración
-          </Text>
-          <Text style={styles.separador}> / </Text>
-          <Text
-            style={styles.enlaceMiga}
-            onPress={volverAlListado}
-          >
-            Medicamentos
-          </Text>
-          <Text style={styles.separador}> / </Text>
-          <Text style={styles.migaActual}>Detalle</Text>
-        </View>
 
         <View style={styles.encabezadoPagina}>
-          <TouchableOpacity
-            style={styles.botonVolver}
-            onPress={volverAlListado}
-            accessibilityLabel="Volver al listado de medicamentos"
-          >
-            <Text style={styles.flechaVolver}>‹</Text>
-          </TouchableOpacity>
+          <BotonVolver onPress={volverAlListado} />
 
           <View style={styles.bloqueTitulo}>
             <Text style={styles.titulo}>Detalle del medicamento</Text>

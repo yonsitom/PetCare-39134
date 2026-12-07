@@ -186,6 +186,11 @@ export default function ModalCambiarContrasena({
   return (
     <View style={styles.pantalla}>
       <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mi perfil', ruta: '/perfil/perfil' },
+          { etiqueta: 'Cambiar contraseña' },
+        ]}
         onAbrirMenu={abrirMenu}
         onAbrirNotificaciones={mostrarNotificaciones}
       />
@@ -195,11 +200,6 @@ export default function ModalCambiarContrasena({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.migas}>
-          <Text style={styles.migaInicio}>Inicio</Text>
-          <Text style={styles.separador}> / </Text>
-          <Text style={styles.migaActual}>Cambiar contraseña</Text>
-        </View>
 
         <View style={styles.encabezadoPagina}>
           <View style={styles.flex}>

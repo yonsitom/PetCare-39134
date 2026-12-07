@@ -1,0 +1,53 @@
+name: respaldo-diario-supabase
+
+on:
+  schedule:
+    # 07:00 UTC equivale a 02:00 a. m. en Lima (UTC-5).
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  respaldo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Obtener scripts de respaldo
+        uses: actions/checkout@v4
+
+      - name: Rechazar respaldos en repositorios públicos
+        if: ${{ github.event.repository.private != true }}
+        run: |
+          echo 'Por seguridad, no se generan artefactos con datos personales desde un repositorio público.'
+          echo 'Usa un repositorio privado dedicado a respaldos y configura SUPABASE_DB_URL.'
+          exit 1
+
+      - name: Validar secreto de conexión
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo 'Falta configurar el secreto SUPABASE_DB_URL.'
+            exit 1
+          fi
+
+      - name: Instalar cliente PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          pg_dump --version
+
+      - name: Generar esquema, datos y membresías de roles
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_DIR: ./respaldo-${{ github.run_id }}
+        run: ./scripts/respaldo-db.sh
+
+      - name: Publicar artefacto privado temporal
+        uses: actions/upload-artifact@v4
+        with:
+          name: petcare-respaldo-${{ github.run_id }}
+          path: ./respaldo-${{ github.run_id }}/*.sql
+          if-no-files-found: error
+          retention-days: 7

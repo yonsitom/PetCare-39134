@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/controllers/historial/historialCambiosControlador.js');
 
 import {
     obtenerHistorialCambios,
@@ -26,7 +28,7 @@ export async function cargarHistorialCambios(filtros = {}) {
             mensaje: "Historial consultado correctamente."
         };
     } catch (error) {
-        console.error("Error en cargarHistorialCambios:", error);
+        log.error("Error en cargarHistorialCambios:", error);
 
         return {
             correcto: false,
@@ -57,7 +59,7 @@ export async function cargarDetalleHistorial(historialCambioId) {
             mensaje: "Detalle consultado correctamente."
         };
     } catch (error) {
-        console.error("Error en cargarDetalleHistorial:", error);
+        log.error("Error en cargarDetalleHistorial:", error);
 
         return {
             correcto: false,
@@ -77,7 +79,7 @@ export async function cargarTotalHistorial(filtros = {}) {
             mensaje: "Total consultado correctamente."
         };
     } catch (error) {
-        console.error("Error en cargarTotalHistorial:", error);
+        log.error("Error en cargarTotalHistorial:", error);
 
         return {
             correcto: false,

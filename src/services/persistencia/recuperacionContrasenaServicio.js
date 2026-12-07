@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/persistencia/recuperacionContrasenaServicio.js');
 ﻿/**
  * RF03 - Servicio de recuperación de contraseña.
  *
@@ -18,6 +20,7 @@
 
 import * as Linking from 'expo-linking';
 import { supabase } from '../supabase';
+import { esCorreoValido } from '../../utils/validacionesComunes';
 
 // ============================================================
 // RF03 - CONSTANTES Y MENSAJES
@@ -62,7 +65,7 @@ export function correoTieneFormatoValido(correo) {
   const valor = String(correo || '').trim();
 
   // ACT / ASSERT: comprobar el formato básico del correo.
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor);
+  return esCorreoValido(valor);
 }
 
 /**
@@ -192,7 +195,7 @@ export function crearRecuperacionContrasenaServicio({
     } catch (error) {
       // ASSERT: devolver un mensaje controlado ante fallos.
       if (__DEV__) {
-        console.error('RF03 - Error controlado al solicitar la recuperación.');
+        log.error('RF03 - Error controlado al solicitar la recuperación.');
       }
 
       return { exito: false, mensaje: MENSAJE_ERROR_ENVIO };
@@ -220,7 +223,7 @@ export function crearRecuperacionContrasenaServicio({
     } catch (error) {
       // ASSERT: no permitir el cambio si falla la verificación.
       if (__DEV__) {
-        console.error('RF03 - Error controlado al verificar el enlace.');
+        log.error('RF03 - Error controlado al verificar el enlace.');
       }
 
       return { exito: false, mensaje: MENSAJE_ENLACE_EXPIRADO };
@@ -258,7 +261,7 @@ export function crearRecuperacionContrasenaServicio({
     } catch (error) {
       // ASSERT: devolver un mensaje controlado.
       if (__DEV__) {
-        console.error('RF03 - Error controlado al actualizar la contraseña.');
+        log.error('RF03 - Error controlado al actualizar la contraseña.');
       }
 
       return { exito: false, mensaje: MENSAJE_ERROR_ACTUALIZACION };
@@ -336,7 +339,7 @@ export async function enviarEnlaceRecuperacion(
       }
 
       if (__DEV__) {
-        console.error('RF03 - Supabase no pudo enviar el enlace de recuperación.');
+        log.error('RF03 - Supabase no pudo enviar el enlace de recuperación.');
       }
 
       return { exito: false, mensaje: MENSAJE_ERROR_ENVIO };
@@ -347,7 +350,7 @@ export async function enviarEnlaceRecuperacion(
   } catch (error) {
     // ASSERT: controlar errores inesperados sin exponer detalles internos.
     if (__DEV__) {
-      console.error('RF03 - Ocurrió un error controlado al solicitar la recuperación.');
+      log.error('RF03 - Ocurrió un error controlado al solicitar la recuperación.');
     }
 
     return { exito: false, mensaje: MENSAJE_ERROR_ENVIO };
@@ -487,7 +490,7 @@ export async function establecerSesionDesdeEnlace(url, auth = supabase.auth) {
     return { exito: true, mensaje: '' };
   } catch (error) {
     if (__DEV__) {
-      console.error('RF03 - Error controlado al procesar el enlace.');
+      log.error('RF03 - Error controlado al procesar el enlace.');
     }
 
     return fallo('error');
@@ -551,7 +554,7 @@ export async function actualizarContrasenaRecuperada(
     // ASSERT: comprobar si Supabase rechazó la actualización.
     if (error) {
       if (__DEV__) {
-        console.error('RF03 - Supabase no pudo actualizar la contraseña.');
+        log.error('RF03 - Supabase no pudo actualizar la contraseña.');
       }
 
       if (error.code === 'same_password') {
@@ -577,7 +580,7 @@ export async function actualizarContrasenaRecuperada(
   } catch (error) {
     // ASSERT: controlar fallos inesperados.
     if (__DEV__) {
-      console.error('RF03 - Ocurrió un error controlado al actualizar la contraseña.');
+      log.error('RF03 - Ocurrió un error controlado al actualizar la contraseña.');
     }
 
     return {

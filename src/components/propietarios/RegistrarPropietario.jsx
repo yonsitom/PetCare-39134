@@ -1,8 +1,24 @@
-
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/components/propietarios/RegistrarPropietario.jsx');
+/**
+ * ============================================================
+ * PETCARE - REGISTRAR PROPIETARIO
+ * ============================================================
+ *
+ * Datos personales + (opcional) contacto de referencia.
+ * Vista -> Controlador (propietarioControlador) -> Servicio -> DAO.
+ * La vista no consulta Supabase.
+ *
+ * Contacto de referencia:
+ * - Checkbox desmarcado al inicio. Al marcarlo aparecen sus campos.
+ * - Al desmarcarlo los campos se ocultan, se limpian y no se guardan.
+ * - Si el contacto no se puede guardar, el propietario tampoco se
+ *   guarda (transacción) y se avisa con un mensaje claro.
+ * ============================================================
+ */
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   ScrollView,
   StyleSheet,
@@ -12,10 +28,16 @@ import {
 } from 'react-native';
 
 import FormularioPropietario from './formularioPropietario';
+import SeccionContactoReferencia from './SeccionContactoReferencia';
+import { useModalMensaje } from '../comunes/ModalMensaje';
 import {
-  registrarPropietario,
-  validarDisponibilidadPropietario,
-}from '../../dao/propietario/propietarioDAO';
+  CONTACTO_VACIO,
+  PARENTESCOS,
+  registrarPropietarioConContacto,
+  validarContactoReferencia,
+  validarDisponibilidad,
+} from '../../controllers/propietarios/propietarioControlador';
+import { esCelularValido, esCorreoValido, esDniValido, filtrarCampo } from '../../utils/validacionesComunes';
 
 const C = {
   primario: '#187C72',
@@ -37,6 +59,9 @@ const DATOS_INICIALES = {
   observaciones: '',
 };
 
+const MENSAJE_DNI = 'El DNI ya está registrado. Ingrese otro DNI antes de continuar.';
+const MENSAJE_CORREO = 'El correo electrónico ya se encuentra registrado.';
+
 export default function RegistrarPropietario({
   onCancelar,
   onVolver,
@@ -49,11 +74,18 @@ export default function RegistrarPropietario({
   const [guardando, setGuardando] = useState(false);
   const [modalConfirmacion, setModalConfirmacion] = useState(false);
 
+  // Contacto de referencia (opcional).
+  const [agregarContacto, setAgregarContacto] = useState(false);
+  const [contacto, setContacto] = useState(CONTACTO_VACIO);
+  const [erroresContacto, setErroresContacto] = useState({});
+
+  const { mostrar: mostrarMensaje, modal: modalMensaje } = useModalMensaje();
+
   // Actualiza el dato y elimina el error del campo que se está corrigiendo.
   const actualizarCampo = (campo, valor) => {
     setDatos((actuales) => ({
       ...actuales,
-      [campo]: valor,
+      [campo]: filtrarCampo(campo, valor),
     }));
 
     setErrores((actuales) => ({
@@ -65,6 +97,26 @@ export default function RegistrarPropietario({
       actual === campo ? '' : actual
     ));
 
+    setMensajeGeneral('');
+  };
+
+  // Marcar / desmarcar el checkbox. Al desmarcar se limpia todo:
+  // esos datos NO se guardan.
+  const cambiarAgregarContacto = (activo) => {
+    setAgregarContacto(activo);
+    setContacto(CONTACTO_VACIO);
+    setErroresContacto({});
+    setMensajeGeneral('');
+  };
+
+  const actualizarCampoContacto = (campo, valor) => {
+    const filtrado =
+      campo === 'celular' || campo === 'correo'
+        ? filtrarCampo(campo, valor)
+        : valor;
+
+    setContacto((actual) => ({ ...actual, [campo]: filtrado }));
+    setErroresContacto((actuales) => ({ ...actuales, [campo]: '' }));
     setMensajeGeneral('');
   };
 
@@ -92,21 +144,21 @@ export default function RegistrarPropietario({
       }
     });
 
-    if (dni && !/^\d{8}$/.test(dni)) {
+    if (dni && !esDniValido(dni)) {
       nuevosErrores.documento_identidad =
         'Verifique el formato del DNI ingresado.';
     }
 
     const telefonoNormalizado = telefono.replace(/^\+51/, '');
 
-    if (telefono && !/^9\d{8}$/.test(telefonoNormalizado)) {
+    if (telefono && !esCelularValido(telefonoNormalizado)) {
       nuevosErrores.telefono =
         'Verifique el formato de los datos ingresados.';
     }
 
     if (
       correo &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)
+      !esCorreoValido(correo)
     ) {
       nuevosErrores.correo =
         'Verifique el formato del correo electrónico ingresado.';
@@ -122,12 +174,20 @@ export default function RegistrarPropietario({
 
     const primerError = orden.find((campo) => nuevosErrores[campo]) || '';
 
+    // El contacto solo se valida si el checkbox está marcado.
+    const validacionContacto = agregarContacto
+      ? validarContactoReferencia(contacto)
+      : { valido: true, errores: {} };
+
     setErrores(nuevosErrores);
     setCampoConError(primerError);
+    setErroresContacto(validacionContacto.errores);
 
-    if (Object.keys(nuevosErrores).length > 0) {
+    if (Object.keys(nuevosErrores).length > 0 || !validacionContacto.valido) {
       setMensajeGeneral(
-        'Complete los campos obligatorios para continuar.'
+        Object.keys(nuevosErrores).length > 0
+          ? 'Complete los campos obligatorios para continuar.'
+          : 'Revise los datos del contacto de referencia.'
       );
       return false;
     }
@@ -136,76 +196,58 @@ export default function RegistrarPropietario({
     return true;
   };
 
-  const revisarDatos = async () => {
-  if (guardando || !validarFormulario()) return;
+  const limpiarDatos = () => ({
+    ...datos,
+    nombre: datos.nombre.trim(),
+    apellido: datos.apellido.trim(),
+    documento_identidad: datos.documento_identidad.trim(),
+    telefono: datos.telefono.trim().replace(/\s+/g, ''),
+    correo: datos.correo.trim().toLowerCase(),
+    direccion: datos.direccion.trim(),
+    observaciones: datos.observaciones.trim(),
+  });
 
-  setGuardando(true);
-  setErrores({});
-  setCampoConError('');
-  setMensajeGeneral('');
-
-  try {
-    const datosLimpios = {
-      ...datos,
-      nombre: datos.nombre.trim(),
-      apellido: datos.apellido.trim(),
-      documento_identidad: datos.documento_identidad.trim(),
-      telefono: datos.telefono.trim().replace(/\s+/g, ''),
-      correo: datos.correo.trim().toLowerCase(),
-      direccion: datos.direccion.trim(),
-      observaciones: datos.observaciones.trim(),
-    };
-
-    await validarDisponibilidadPropietario(datosLimpios);
-
-    setModalConfirmacion(true);
-  } catch (error) {
-    if (error?.code === 'DUPLICADO_DNI') {
-      const mensaje =
-        'El DNI ya está registrado. Ingrese otro DNI antes de continuar.';
-
-      setErrores((actuales) => ({
-        ...actuales,
-        documento_identidad: mensaje,
-      }));
+  // Muestra el error de DNI o correo repetido debajo de su campo.
+  const marcarDuplicado = (codigo) => {
+    if (codigo === 'DUPLICADO_DNI') {
+      setErrores((actuales) => ({ ...actuales, documento_identidad: MENSAJE_DNI }));
       setCampoConError('documento_identidad');
-    } else if (error?.code === 'DUPLICADO_CORREO') {
-      const mensaje =
-        'El correo electrónico ya se encuentra registrado.';
+      setMensajeGeneral('');
+      return true;
+    }
 
-      setErrores((actuales) => ({
-        ...actuales,
-        correo: mensaje,
-      }));
+    if (codigo === 'DUPLICADO_CORREO') {
+      setErrores((actuales) => ({ ...actuales, correo: MENSAJE_CORREO }));
       setCampoConError('correo');
-    } else {
-      setMensajeGeneral(
-        'No se pudieron verificar los datos. Intente nuevamente.'
-      );
-      console.error('Error al validar duplicados:', error);
-    }
-  } finally {
-    setGuardando(false);
-  }
-};
-
-  // Convierte errores de Supabase/DAO en mensajes para el usuario.
-  const obtenerMensajeError = (error) => {
-    if (
-      error?.code === 'DUPLICADO_DNI' ||
-      error?.campo === 'documento_identidad'
-    ) {
-      return 'El DNI ya está registrado. Ingrese otro DNI antes de continuar.';
+      setMensajeGeneral('');
+      return true;
     }
 
-    if (
-      error?.code === 'DUPLICADO_CORREO' ||
-      error?.campo === 'correo'
-    ) {
-      return 'El correo electrónico ya se encuentra registrado';
-    }
+    return false;
+  };
 
-    return 'No se pudo registrar al propietario. Intente nuevamente.';
+  const revisarDatos = async () => {
+    if (guardando || !validarFormulario()) return;
+
+    setGuardando(true);
+    setErrores({});
+    setCampoConError('');
+    setMensajeGeneral('');
+
+    try {
+      const respuesta = await validarDisponibilidad(limpiarDatos());
+
+      if (respuesta.exito) {
+        setModalConfirmacion(true);
+      } else if (!marcarDuplicado(respuesta.error?.code)) {
+        setMensajeGeneral(
+          'No se pudieron verificar los datos. Intente nuevamente.'
+        );
+        log.error('Error al validar duplicados:', respuesta.error);
+      }
+    } finally {
+      setGuardando(false);
+    }
   };
 
   // Registra después de que el usuario confirme.
@@ -215,69 +257,50 @@ export default function RegistrarPropietario({
     setGuardando(true);
     setMensajeGeneral('');
 
+    const datosLimpios = limpiarDatos();
+
     try {
-      const datosLimpios = {
-        ...datos,
-        nombre: datos.nombre.trim(),
-        apellido: datos.apellido.trim(),
-        documento_identidad: datos.documento_identidad.trim(),
-        telefono: datos.telefono.trim().replace(/\s+/g, ''),
-        correo: datos.correo.trim().toLowerCase(),
-        direccion: datos.direccion.trim(),
-        observaciones: datos.observaciones.trim(),
-      };
-
-      const propietario = await registrarPropietario(datosLimpios);
+      const respuesta = await registrarPropietarioConContacto(datosLimpios, {
+        agregarContacto,
+        contacto: agregarContacto ? contacto : null,
+      });
 
       setModalConfirmacion(false);
-      setDatos(DATOS_INICIALES);
-      setErrores({});
-      setCampoConError('');
 
-      // Regresa al listado; el padre mostrará el mensaje verde.
-      if (onRegistrado) {
-        onRegistrado(propietario || datosLimpios);
+      if (respuesta.exito) {
+        setDatos(DATOS_INICIALES);
+        setErrores({});
+        setCampoConError('');
+        cambiarAgregarContacto(false);
+
+        // Regresa al listado; el padre mostrará el mensaje verde.
+        if (onRegistrado) {
+          onRegistrado(respuesta.datos?.propietario || datosLimpios);
+        }
+        return;
       }
-    } catch (error) {
-      console.error('Error al registrar propietario:', error);
 
-      setModalConfirmacion(false);
+      log.error('Error al registrar propietario:', respuesta.error);
 
-      if (
-        error?.code === 'DUPLICADO_DNI' ||
-        error?.campo === 'documento_identidad'
-      ) {
-        const mensaje =
-          'El DNI ya está registrado. Ingrese otro DNI antes de continuar.';
+      if (marcarDuplicado(respuesta.codigo)) return;
 
-setErrores((actuales) => ({
-  ...actuales,
-  documento_identidad: mensaje,
-}));
+      if (respuesta.codigo === 'CONTACTO_INVALIDO' && respuesta.errores) {
+        setErroresContacto(respuesta.errores);
+      }
 
-setCampoConError('documento_identidad');
+      const mensaje =
+        respuesta.mensaje || 'No se pudo registrar al propietario. Intente nuevamente.';
 
-// El error ya se mostrará debajo del campo DNI.
-setMensajeGeneral('');
+      setMensajeGeneral(mensaje);
 
-      } else if (
-        error?.code === 'DUPLICADO_CORREO' ||
-        error?.campo === 'correo'
-      ) {
-        const mensaje =
-          'El correo electrónico ya se encuentra registrado';
-
-setErrores((actuales) => ({
-  ...actuales,
-  correo: mensaje,
-}));
-
-setCampoConError('correo');
-
-// El error ya se mostrará debajo del campo correo.
-setMensajeGeneral('');
-      } else {
-        setMensajeGeneral(obtenerMensajeError(error));
+      // Si el problema fue el contacto, se avisa con un modal: el
+      // propietario tampoco se guardó (no quedan datos a medias).
+      if (agregarContacto) {
+        mostrarMensaje({
+          variante: 'error',
+          titulo: 'No se guardó el registro',
+          mensaje,
+        });
       }
     } finally {
       setGuardando(false);
@@ -295,6 +318,18 @@ setMensajeGeneral('');
         guardando={guardando}
         onCancelar={onCancelar || onVolver}
         onContinuar={revisarDatos}
+        mensajeGeneral={mensajeGeneral}
+        seccionAdicional={
+          <SeccionContactoReferencia
+            activo={agregarContacto}
+            onCambiarActivo={cambiarAgregarContacto}
+            contacto={contacto}
+            onCambiarCampo={actualizarCampoContacto}
+            errores={erroresContacto}
+            parentescos={PARENTESCOS}
+            deshabilitado={guardando}
+          />
+        }
       />
 
       {guardando && (
@@ -343,6 +378,16 @@ setMensajeGeneral('');
                 etiqueta="Observaciones"
                 valor={datos.observaciones || 'Sin observaciones'}
               />
+
+              {agregarContacto ? (
+                <>
+                  <Text style={estilos.subtituloResumen}>Contacto de referencia</Text>
+                  <FilaResumen etiqueta="Nombres y apellidos" valor={contacto.nombres_apellidos} />
+                  <FilaResumen etiqueta="Parentesco" valor={contacto.parentesco} />
+                  <FilaResumen etiqueta="Celular" valor={contacto.celular} />
+                  <FilaResumen etiqueta="Correo" valor={contacto.correo || 'No especificado'} />
+                </>
+              ) : null}
             </ScrollView>
 
             <View style={estilos.botonesModal}>
@@ -373,6 +418,8 @@ setMensajeGeneral('');
           </View>
         </View>
       </Modal>
+
+      {modalMensaje}
     </View>
   );
 }
@@ -387,6 +434,13 @@ function FilaResumen({ etiqueta, valor }) {
 }
 
 const estilos = StyleSheet.create({
+  subtituloResumen: {
+    color: C.primario,
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 12,
+    marginBottom: 4,
+  },
   contenedor: {
     flex: 1,
     backgroundColor: '#FFFFFF',

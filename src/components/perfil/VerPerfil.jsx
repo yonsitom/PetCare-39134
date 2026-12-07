@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/components/perfil/VerPerfil.jsx');
 
 import React, { useCallback, useState } from 'react';
 import {
@@ -89,7 +91,7 @@ onCambiarContrasena,
       setPerfil(data);
       setCorreo(user.email || '');
     } catch (error) {
-      console.error('Error al consultar el perfil:', error);
+      log.error('Error al consultar el perfil:', error);
       Alert.alert(
         'No se pudo cargar el perfil',
         'Verifica tu conexión e inténtalo nuevamente.'
@@ -192,7 +194,6 @@ onCambiarContrasena,
           />
         }
       >
-        <Text style={styles.migas}>Inicio  /  Información personal</Text>
 
         <View style={styles.tituloFila}>
           <View style={styles.tituloContenido}>

@@ -6,17 +6,19 @@ import {
   SafeAreaView,
   ScrollView,
   StatusBar,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 
 import { supabase } from '../../services/supabase';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
-import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
 import { consultarMedicamentos } from '../../services/administracion/medicamentosService';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // RF52 — Catálogo de medicamentos.
 // MVC: esta pantalla gestiona la interfaz y las acciones del usuario.
@@ -25,7 +27,8 @@ import { consultarMedicamentos } from '../../services/administracion/medicamento
 // Seguridad: solo usuarios activos con rol autorizado pueden consultar;
 // únicamente el Administrador activo puede registrar nuevos medicamentos.
 
-const FILTROS = ['Todos', 'Activos', 'Desactivados'];
+// Filtros en una sola línea, en este orden.
+const FILTROS = ['Todos', 'Activos', 'Inactivos'];
 
 export default function MedicamentosAdmin() {
   const [medicamentos, setMedicamentos] = useState([]);
@@ -103,7 +106,7 @@ export default function MedicamentosAdmin() {
       const coincideFiltro =
         filtro === 'Todos' ||
         (filtro === 'Activos' && activo) ||
-        (filtro === 'Desactivados' && !activo);
+        (filtro === 'Inactivos' && !activo);
 
       const coincideBusqueda =
         !texto ||
@@ -142,162 +145,146 @@ export default function MedicamentosAdmin() {
     router.push('/medicamentosAdmin/registrarMedicamento');
   };
 
+  // Pantallas angostas: chips más compactos antes que saltar de línea.
+  const { width: anchoPantalla } = useWindowDimensions();
+  const chipsCompactos = anchoPantalla < 360;
+
   return (
     <SafeAreaView style={estilos.contenedor}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <StatusBar barStyle="light-content" backgroundColor="#12665E" />
 
-      <EncabezadoPetCare />
+      <EncabezadoPetCare
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Medicamentos' },
+        ]}
+      />
 
-      <View style={estilos.contenidoPrincipal}>
-        <ScrollView
-          style={estilos.areaContenido}
-          contentContainerStyle={estilos.contenidoScroll}
-          keyboardShouldPersistTaps="handled"
-        >
-          {/* Navegación de regreso a Administración */}
-          <View style={estilos.migas}>
-            <TouchableOpacity
-              onPress={() =>
-                router.replace('/administracion/administracion')
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Volver a Administración"
-            >
-              <Text style={estilos.enlaceMigas}>Administración</Text>
-            </TouchableOpacity>
+      {/* El ScrollView ocupa el alto disponible (flex: 1 + minHeight: 0).
+          Antes estaba dentro de una fila (flexDirection: 'row') que en
+          web crecía con el contenido y la barra vertical no aparecía. */}
+      <ScrollView
+        style={estilos.areaContenido}
+        contentContainerStyle={estilos.contenidoScroll}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator
+      >
+        {/* Encabezado */}
+        <View style={estilos.encabezadoPagina}>
+          <BotonVolver onPress={() => router.replace('/administracion/administracion')} />
 
-            <Text style={estilos.separadorMigas}> / </Text>
-            <Text style={estilos.textoMigas}>Medicamentos</Text>
+          <View style={estilos.titulos}>
+            <Text style={estilos.titulo}>Medicamentos</Text>
+            <Text style={estilos.subtitulo}>
+              Catálogo de medicamentos y vacunas.
+            </Text>
           </View>
 
-          {/* Encabezado y botón Nuevo */}
-          <View style={estilos.encabezadoPagina}>
+          {esAdministrador && (
             <TouchableOpacity
-              style={estilos.botonVolver}
-              onPress={() =>
-                router.replace('/administracion/administracion')
-              }
+              style={estilos.botonNuevo}
+              onPress={abrirRegistro}
               accessibilityRole="button"
-              accessibilityLabel="Volver a Administración"
+              accessibilityLabel="Registrar nuevo medicamento"
+              activeOpacity={0.8}
             >
-              <Text style={estilos.flechaVolver}>‹</Text>
+              <Text style={estilos.textoBotonNuevo}>+ Nuevo</Text>
             </TouchableOpacity>
+          )}
+        </View>
 
-            <View style={estilos.titulos}>
-              <Text style={estilos.titulo}>Medicamentos</Text>
-              <Text style={estilos.subtitulo}>
-                Consulta el catálogo de medicamentos y vacunas.
-              </Text>
-            </View>
+        {/* Búsqueda */}
+        <View style={estilos.busquedaContenedor}>
+          <Text style={estilos.iconoBusqueda}>⌕</Text>
+          <TextInput
+            style={estilos.busqueda}
+            placeholder="Buscar por nombre, concentración o categoría"
+            placeholderTextColor="#8A9693"
+            value={busqueda}
+            onChangeText={setBusqueda}
+            accessibilityLabel="Buscar medicamentos"
+            returnKeyType="search"
+          />
+          {busqueda.length > 0 && (
+            <TouchableOpacity onPress={() => setBusqueda('')} accessibilityLabel="Limpiar búsqueda">
+              <Text style={estilos.limpiar}>×</Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
-            {esAdministrador && (
+        {/* Filtros: una sola línea, chips del mismo alto */}
+        <View style={estilos.filaFiltros}>
+          {FILTROS.map((opcion) => {
+            const seleccionado = filtro === opcion;
+
+            return (
               <TouchableOpacity
-                style={estilos.botonNuevo}
-                onPress={abrirRegistro}
+                key={opcion}
+                style={[
+                  estilos.botonFiltro,
+                  chipsCompactos && estilos.botonFiltroCompacto,
+                  seleccionado && estilos.botonFiltroSeleccionado,
+                ]}
+                onPress={() => setFiltro(opcion)}
                 accessibilityRole="button"
-                accessibilityLabel="Registrar nuevo medicamento"
-                activeOpacity={0.8}
+                accessibilityState={{ selected: seleccionado }}
               >
-                <Text style={estilos.textoBotonNuevo}>+ Nuevo</Text>
+                <Text
+                  style={[
+                    estilos.textoFiltro,
+                    chipsCompactos && estilos.textoFiltroCompacto,
+                    seleccionado && estilos.textoFiltroSeleccionado,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {opcion}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Estados de carga, error y resultados */}
+        {cargando ? (
+          <View style={estilos.estadoCarga}>
+            <ActivityIndicator size="large" color="#12665E" />
+            <Text style={estilos.textoEstado}>Cargando medicamentos...</Text>
+          </View>
+        ) : error ? (
+          <View style={estilos.tarjetaEstado}>
+            <Text style={estilos.tituloEstado}>No se pudo cargar el catálogo</Text>
+            <Text style={estilos.mensajeEstado}>{error}</Text>
+            <TouchableOpacity style={estilos.botonReintentar} onPress={cargarMedicamentos} accessibilityRole="button">
+              <Text style={estilos.textoReintentar}>Reintentar</Text>
+            </TouchableOpacity>
+          </View>
+        ) : medicamentosFiltrados.length === 0 ? (
+          <View style={estilos.tarjetaEstado}>
+            <Text style={estilos.iconoVacio}>💊</Text>
+            <Text style={estilos.tituloEstado}>No se encontraron medicamentos</Text>
+            <Text style={estilos.mensajeEstado}>
+              {medicamentos.length === 0
+                ? 'Todavía no hay medicamentos registrados.'
+                : 'Prueba con otro término de búsqueda o cambia el filtro.'}
+            </Text>
+            {esAdministrador && (
+              <TouchableOpacity style={estilos.botonReintentar} onPress={abrirRegistro} accessibilityRole="button">
+                <Text style={estilos.textoReintentar}>+ Registrar medicamento</Text>
               </TouchableOpacity>
             )}
           </View>
+        ) : (
+          <>
+            <Text style={estilos.resultado}>
+              {medicamentosFiltrados.length}{' '}
+              {medicamentosFiltrados.length === 1 ? 'resultado' : 'resultados'}
+            </Text>
 
-          {/* Búsqueda y filtros */}
-          <View style={estilos.seccionFiltros}>
-            <Text style={estilos.tituloFiltros}>Filtros</Text>
-
-            <TextInput
-              style={estilos.busqueda}
-              placeholder="Buscar por nombre, concentración o categoría"
-              placeholderTextColor="#89938F"
-              value={busqueda}
-              onChangeText={setBusqueda}
-              accessibilityLabel="Buscar medicamentos"
-              returnKeyType="search"
-            />
-
-            <View style={estilos.filaFiltros}>
-              {FILTROS.map((opcion) => {
-                const seleccionado = filtro === opcion;
-
-                return (
-                  <TouchableOpacity
-                    key={opcion}
-                    style={[
-                      estilos.botonFiltro,
-                      seleccionado && estilos.botonFiltroSeleccionado,
-                    ]}
-                    onPress={() => setFiltro(opcion)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: seleccionado }}
-                  >
-                    <Text
-                      style={[
-                        estilos.textoFiltro,
-                        seleccionado && estilos.textoFiltroSeleccionado,
-                      ]}
-                    >
-                      {opcion}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Estados de carga, error y resultados */}
-          {cargando ? (
-            <View style={estilos.estadoCarga}>
-              <ActivityIndicator size="large" color="#12665E" />
-              <Text style={estilos.textoEstado}>
-                Cargando medicamentos...
-              </Text>
-            </View>
-          ) : error ? (
-            <View style={estilos.tarjetaEstado}>
-              <Text style={estilos.tituloEstado}>
-                No se pudo cargar el catálogo
-              </Text>
-
-              <Text style={estilos.mensajeEstado}>{error}</Text>
-
-              <TouchableOpacity
-                style={estilos.botonReintentar}
-                onPress={cargarMedicamentos}
-                accessibilityRole="button"
-              >
-                <Text style={estilos.textoReintentar}>Reintentar</Text>
-              </TouchableOpacity>
-            </View>
-          ) : medicamentosFiltrados.length === 0 ? (
-            <View style={estilos.tarjetaEstado}>
-              <Text style={estilos.tituloEstado}>
-                No se encontraron medicamentos
-              </Text>
-
-              <Text style={estilos.mensajeEstado}>
-                {medicamentos.length === 0
-                  ? 'Todavía no hay medicamentos registrados.'
-                  : 'Prueba con otro término de búsqueda o cambia los filtros.'}
-              </Text>
-
-              {esAdministrador && (
-                <TouchableOpacity
-                  style={estilos.botonReintentar}
-                  onPress={abrirRegistro}
-                  accessibilityRole="button"
-                >
-                  <Text style={estilos.textoReintentar}>
-                    + Registrar medicamento
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          ) : (
             <View style={estilos.lista}>
               {medicamentosFiltrados.map((item) => {
                 const activo = item.activo === true;
+                const esVacuna = String(item.categoria ?? '').toLowerCase().startsWith('vacun');
 
                 return (
                   <TouchableOpacity
@@ -308,301 +295,154 @@ export default function MedicamentosAdmin() {
                     accessibilityRole="button"
                     accessibilityLabel={`Ver detalle de ${item.nombre_medicamento}`}
                   >
-                    <View style={estilos.iconoMedicamento}>
-                      <Text style={estilos.iconoTexto}>💊</Text>
+                    <View style={[estilos.iconoMedicamento, esVacuna && estilos.iconoVacuna]}>
+                      <Text style={estilos.iconoTexto}>{esVacuna ? '💉' : '💊'}</Text>
                     </View>
 
                     <View style={estilos.informacionMedicamento}>
-                      <Text style={estilos.nombreMedicamento}>
+                      <Text style={estilos.nombreMedicamento} numberOfLines={1}>
                         {item.nombre_medicamento}
                       </Text>
-
-                      <Text style={estilos.detalleMedicamento}>
-                        {item.concentracion ||
-                          'Concentración no especificada'}
-                      </Text>
-
-                      <Text style={estilos.categoriaMedicamento}>
-                        {item.categoria || 'Medicamento'}
+                      <Text style={estilos.detalleMedicamento} numberOfLines={1}>
+                        {[item.categoria || 'Medicamento', item.concentracion]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </Text>
                     </View>
 
-                    <View style={estilos.columnaDerecha}>
-                      <View
-                        style={[
-                          estilos.etiquetaEstado,
-                          activo
-                            ? estilos.estadoActivo
-                            : estilos.estadoInactivo,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            estilos.textoEstadoEtiqueta,
-                            activo
-                              ? estilos.textoActivo
-                              : estilos.textoInactivo,
-                          ]}
-                        >
-                          {activo ? 'Activo' : 'Desactivado'}
-                        </Text>
-                      </View>
-
-                      <Text style={estilos.chevron}>›</Text>
+                    <View style={[estilos.etiquetaEstado, activo ? estilos.estadoActivo : estilos.estadoInactivo]}>
+                      <View style={[estilos.puntoEstado, { backgroundColor: activo ? '#15803D' : '#B42318' }]} />
+                      <Text style={[estilos.textoEstadoEtiqueta, activo ? estilos.textoActivo : estilos.textoInactivo]}>
+                        {activo ? 'Activo' : 'Desactivado'}
+                      </Text>
                     </View>
+
+                    <Text style={estilos.chevron}>›</Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
-          )}
-        </ScrollView>
-
-        <MenuLateralDerecho />
-      </View>
+          </>
+        )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
-const estilos = {
-  contenedor: {
-    flex: 1,
-    backgroundColor: '#F4F7F6',
-  },
-  contenidoPrincipal: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  areaContenido: {
-    flex: 1,
-  },
+const estilos = StyleSheet.create({
+  contenedor: { flex: 1, backgroundColor: '#F4F7F7' },
+  areaContenido: { flex: 1, minHeight: 0 },
   contenidoScroll: {
-    paddingHorizontal: 24,
-    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingTop: 16,
     paddingBottom: 36,
+    width: '100%',
+    maxWidth: 900,
+    alignSelf: 'center',
   },
-  migas: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  enlaceMigas: {
-    color: '#12665E',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  separadorMigas: {
-    color: '#8A9693',
-    fontSize: 13,
-  },
-  textoMigas: {
-    color: '#65716E',
-    fontSize: 13,
-  },
-  encabezadoPagina: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 26,
-  },
+  encabezadoPagina: { flexDirection: 'row', alignItems: 'center', marginBottom: 16, gap: 10 },
   botonVolver: {
     width: 38,
     height: 38,
-    borderRadius: 11,
-    backgroundColor: '#E3EFEC',
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCE6E4',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
-  flechaVolver: {
-    color: '#12665E',
-    fontSize: 31,
-    lineHeight: 34,
-    marginTop: -3,
-  },
-  titulos: {
-    flex: 1,
-  },
-  titulo: {
-    color: '#173B36',
-    fontSize: 25,
-    fontWeight: '700',
-  },
-  subtitulo: {
-    color: '#6B7774',
-    fontSize: 13,
-    marginTop: 5,
-  },
-  botonNuevo: {
-    backgroundColor: '#12665E',
-    borderRadius: 10,
-    paddingHorizontal: 17,
-    paddingVertical: 12,
-    marginLeft: 10,
-  },
-  textoBotonNuevo: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  seccionFiltros: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E4EBE8',
-    borderRadius: 14,
-    padding: 18,
-    marginBottom: 20,
-  },
-  tituloFiltros: {
-    color: '#173B36',
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  busqueda: {
-    minHeight: 44,
-    borderWidth: 1,
-    borderColor: '#DDE5E2',
-    borderRadius: 9,
-    paddingHorizontal: 13,
-    color: '#263D38',
-    fontSize: 14,
-    marginBottom: 13,
-  },
-  filaFiltros: {
+  flechaVolver: { color: '#12665E', fontSize: 32, lineHeight: 34, marginTop: -4 },
+  titulos: { flex: 1, minWidth: 0 },
+  titulo: { color: '#153A36', fontSize: 23, fontWeight: '800' },
+  subtitulo: { color: '#64748B', fontSize: 12, marginTop: 3 },
+  botonNuevo: { backgroundColor: '#12665E', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  textoBotonNuevo: { color: '#FFFFFF', fontWeight: '800', fontSize: 13 },
+  busquedaContenedor: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  botonFiltro: {
-    borderWidth: 1,
-    borderColor: '#DDE5E2',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-  },
-  botonFiltroSeleccionado: {
-    backgroundColor: '#E3F1EE',
-    borderColor: '#12665E',
-  },
-  textoFiltro: {
-    color: '#5E6D68',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  textoFiltroSeleccionado: {
-    color: '#12665E',
-  },
-  estadoCarga: {
     alignItems: 'center',
-    paddingVertical: 55,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E1E9E7',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    minHeight: 46,
   },
-  textoEstado: {
-    color: '#65716E',
-    marginTop: 12,
-    fontSize: 14,
+  iconoBusqueda: { color: '#64748B', fontSize: 20, marginRight: 8 },
+  busqueda: { flex: 1, minWidth: 0, color: '#203432', fontSize: 14, paddingVertical: 10 },
+  limpiar: { color: '#64748B', fontSize: 22, paddingHorizontal: 4 },
+  filaFiltros: { flexDirection: 'row', flexWrap: 'nowrap', gap: 8, marginTop: 12, marginBottom: 6 },
+  botonFiltro: {
+    flex: 1,
+    minWidth: 0,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E1E9E7',
   },
+  botonFiltroSeleccionado: { backgroundColor: '#12665E', borderColor: '#12665E' },
+  botonFiltroCompacto: { height: 32, paddingHorizontal: 6 },
+  textoFiltro: { color: '#203432', fontSize: 13, fontWeight: '600' },
+  textoFiltroCompacto: { fontSize: 11 },
+  textoFiltroSeleccionado: { color: '#FFFFFF', fontWeight: '800' },
+  resultado: { color: '#64748B', fontSize: 12, marginTop: 8, marginBottom: 8 },
+  estadoCarga: { alignItems: 'center', paddingVertical: 40, gap: 10 },
+  textoEstado: { color: '#64748B', fontSize: 13 },
   tarjetaEstado: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 24,
-    alignItems: 'flex-start',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E1E9E7',
+    padding: 22,
+    alignItems: 'center',
+    marginTop: 14,
   },
-  tituloEstado: {
-    color: '#173B36',
-    fontSize: 17,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  mensajeEstado: {
-    color: '#65716E',
-    fontSize: 14,
-    lineHeight: 21,
-    marginBottom: 16,
-  },
-  botonReintentar: {
-    backgroundColor: '#12665E',
-    borderRadius: 9,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-  },
-  textoReintentar: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  lista: {
-    gap: 12,
-  },
+  iconoVacio: { fontSize: 30, marginBottom: 6 },
+  tituloEstado: { color: '#153A36', fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  mensajeEstado: { color: '#64748B', fontSize: 13, textAlign: 'center', marginTop: 6 },
+  botonReintentar: { marginTop: 14, backgroundColor: '#12665E', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10 },
+  textoReintentar: { color: '#FFFFFF', fontWeight: '800' },
+  lista: { gap: 10 },
   tarjetaMedicamento: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E4EBE8',
-    borderRadius: 14,
-    padding: 16,
+    borderColor: '#E1E9E7',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    gap: 12,
   },
   iconoMedicamento: {
-    width: 48,
-    height: 48,
-    borderRadius: 13,
-    backgroundColor: '#EAF4F1',
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#E8F5F1',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 14,
   },
-  iconoTexto: {
-    fontSize: 24,
-  },
-  informacionMedicamento: {
-    flex: 1,
-  },
-  nombreMedicamento: {
-    color: '#173B36',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  detalleMedicamento: {
-    color: '#65716E',
-    fontSize: 13,
-    marginTop: 5,
-  },
-  categoriaMedicamento: {
-    color: '#89938F',
-    fontSize: 12,
-    marginTop: 4,
-  },
-  columnaDerecha: {
-    alignItems: 'center',
-    marginLeft: 10,
-  },
+  iconoVacuna: { backgroundColor: '#EEF2FF' },
+  iconoTexto: { fontSize: 20 },
+  informacionMedicamento: { flex: 1, minWidth: 0 },
+  nombreMedicamento: { color: '#203432', fontSize: 15, fontWeight: '800' },
+  detalleMedicamento: { color: '#64748B', fontSize: 12, marginTop: 3 },
   etiquetaEstado: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
     paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 18,
+    paddingVertical: 4,
   },
-  estadoActivo: {
-    backgroundColor: '#E2F5E9',
-  },
-  estadoInactivo: {
-    backgroundColor: '#FDE9E7',
-  },
-  textoEstadoEtiqueta: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  textoActivo: {
-    color: '#187443',
-  },
-  textoInactivo: {
-    color: '#B42318',
-  },
-  chevron: {
-    color: '#12665E',
-    fontSize: 30,
-    lineHeight: 33,
-    marginTop: 5,
-  },
-};
-
-
-
+  estadoActivo: { backgroundColor: '#E7F6EC' },
+  estadoInactivo: { backgroundColor: '#FEE4E2' },
+  puntoEstado: { width: 6, height: 6, borderRadius: 3 },
+  textoEstadoEtiqueta: { fontSize: 11, fontWeight: '800' },
+  textoActivo: { color: '#15803D' },
+  textoInactivo: { color: '#B42318' },
+  chevron: { color: '#9AA9A6', fontSize: 22 },
+});

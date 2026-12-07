@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/autentificacion/perfilServicio.js');
 
 import { Platform } from 'react-native';
 import { supabase } from '../supabase';
@@ -6,6 +8,7 @@ import {
   consultarPerfilPorId,
   actualizarDatosPerfil,
 } from '../../dao/autentificacion/perfilDAO';
+import { esCelularValido, esCorreoValido } from '../../utils/validacionesComunes';
 
 // ============================================================
 // PETCARE - SERVICIO DE PERFILES
@@ -85,7 +88,7 @@ export async function verificarCuentaActiva(usuarioId) {
       perfil,
     };
   } catch (error) {
-    console.error('RF02: error al verificar la cuenta:', error);
+    log.error('RF02: error al verificar la cuenta:', error);
     throw error;
   }
 }
@@ -116,9 +119,8 @@ export function validarDatosPerfil(datos) {
     };
   }
 
-  const formatoCorreo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  if (!formatoCorreo.test(correo)) {
+  if (!esCorreoValido(correo)) {
     return {
       valido: false,
       campo: 'correo',
@@ -126,7 +128,7 @@ export function validarDatosPerfil(datos) {
     };
   }
 
-  if (!/^9\d{8}$/.test(telefono)) {
+  if (!esCelularValido(telefono)) {
     return {
       valido: false,
       campo: 'telefono',
@@ -200,7 +202,7 @@ export async function actualizarPerfilUsuario({
     } = await cliente.auth.getUser();
 
     if (errorUsuario) {
-      console.error('RF05 - Error al consultar usuario Auth:', {
+      log.error('RF05 - Error al consultar usuario Auth:', {
         message: errorUsuario.message,
         code: errorUsuario.code,
         status: errorUsuario.status,
@@ -239,7 +241,7 @@ export async function actualizarPerfilUsuario({
       );
 
       if (errorCorreo) {
-        console.error('RF05 - Error real al cambiar el correo:', {
+        log.error('RF05 - Error real al cambiar el correo:', {
           message: errorCorreo.message,
           code: errorCorreo.code,
           status: errorCorreo.status,
@@ -261,12 +263,12 @@ export async function actualizarPerfilUsuario({
         throw error;
       }
 
-      console.info(
+      log.info(
         'RF05 - Solicitud de cambio de correo enviada:',
         resultadoCorreo?.user?.email ?? correoNuevo
       );
 
-      console.info(
+      log.info(
         'RF05 - URL exclusiva de confirmación:',
         urlRetorno
       );
@@ -284,7 +286,7 @@ export async function actualizarPerfilUsuario({
     try {
       await guardarPerfil(perfilId, datosActualizados);
     } catch (errorPerfil) {
-      console.error('RF05 - Error real al actualizar perfiles:', {
+      log.error('RF05 - Error real al actualizar perfiles:', {
         message: errorPerfil?.message,
         code: errorPerfil?.code,
         details: errorPerfil?.details,
@@ -310,7 +312,7 @@ export async function actualizarPerfilUsuario({
         : 'Los datos de su perfil se actualizaron correctamente.',
     };
   } catch (error) {
-    console.error(
+    log.error(
       'RF05 - Detalle del error al guardar el perfil:',
       error
     );

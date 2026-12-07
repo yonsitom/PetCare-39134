@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/administracion/nuevoUsuario.jsx');
 
 import React, { useRef, useState } from 'react';
 import {
@@ -17,6 +19,7 @@ import { router } from 'expo-router';
 import { supabase } from '../../services/supabase';
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import { gestionarRegistroUsuario } from '../../services/administracion/gestionRegistroUsuario';
+import { esCelularValido, esCorreoValido, esDniValido, filtrarCampo } from '../../utils/validacionesComunes';
 
 const C = {
   primario: '#187C72',
@@ -59,10 +62,15 @@ export default function NuevoUsuario() {
   const [modalConfirmacionVisible, setModalConfirmacionVisible] =
     useState(false);
   const [registroExitoso, setRegistroExitoso] = useState(false);
+
+  const irAListaUsuarios = () => {
+    setRegistroExitoso(false);
+    router.replace('/administracion/gestionUsuario');
+  };
   const [usuarioRegistrado, setUsuarioRegistrado] = useState(null);
 
   const actualizarCampo = (campo, valor) => {
-    setFormulario((actual) => ({ ...actual, [campo]: valor }));
+    setFormulario((actual) => ({ ...actual, [campo]: filtrarCampo(campo, valor) }));
     setErrores((actual) => ({ ...actual, [campo]: '', general: '' }));
     setErrorGeneral('');
   };
@@ -130,17 +138,17 @@ export default function NuevoUsuario() {
 
     if (!dni.trim()) {
       e.dni = 'Ingresa el DNI del usuario.';
-    } else if (!/^\d{8}$/.test(dni.trim())) {
+    } else if (!esDniValido(dni.trim())) {
       e.dni = 'El DNI debe contener exactamente 8 dígitos.';
     }
 
     if (!correo.trim()) {
       e.correo = 'Ingresa el correo electrónico.';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo.trim())) {
+    } else if (!esCorreoValido(correo.trim())) {
       e.correo = 'Ingresa un correo electrónico válido.';
     }
 
-    if (telefono.trim() && !/^9\d{8}$/.test(telefono.trim())) {
+    if (telefono.trim() && !esCelularValido(telefono.trim())) {
       e.telefono = 'El celular debe tener 9 dígitos y comenzar con 9.';
     }
 
@@ -286,74 +294,50 @@ export default function NuevoUsuario() {
             }
           );
 
-          // Si Supabase devuelve un error HTTP, intentar leer
-          // el detalle enviado por la Edge Function.
           if (error) {
-            let detalleError = '';
-            let respuestaError = {};
+            log.error('ERROR EDGE FUNCTION:', error);
+            log.error('MENSAJE:', error.message);
 
-            try {
-              if (error.context) {
-                detalleError = await error.context.clone().text();
+            let mensaje =
+              error.message || 'No se pudo conectar con la función.';
 
-                try {
-                  respuestaError = JSON.parse(detalleError);
-                } catch {
-                  respuestaError = {};
-                }
+            // Leer el cuerpo solamente si context es una Response.
+            if (
+              error.context &&
+              typeof error.context.clone === 'function'
+            ) {
+              try {
+                const texto = await error.context.clone().text();
+                const respuesta = JSON.parse(texto);
+
+                mensaje =
+                  respuesta.message ||
+                  respuesta.mensaje ||
+                  mensaje;
+              } catch (lecturaError) {
+                log.error(
+                  'No se pudo interpretar la respuesta:',
+                  lecturaError
+                );
               }
-            } catch (errorLectura) {
-              console.error(
-                'No se pudo leer la respuesta HTTP:',
-                errorLectura
-              );
             }
 
-            console.error(
-              'ERROR EDGE FUNCTION administrar-usuarios'
-            );
-            console.error(
-              'Estado HTTP:',
-              error.context?.status
-            );
-            console.error('Mensaje:', error.message);
-            console.error(
-              'Respuesta del servidor:',
-              detalleError
-            );
-
-            return {
-              error,
-              mensaje:
-                respuestaError.mensaje ||
-                respuestaError.message ||
-                detalleError ||
-                error.message ||
-                'Error desconocido al registrar el usuario.',
-              code:
-                respuestaError.code ||
-                String(error.context?.status || error.code || ''),
-            };
+            throw new Error(mensaje);
           }
 
-          // ASSERT: comprobar que la función confirmó la creación.
-          if (!data?.usuario) {
-            console.error(
-              'La Edge Function no devolvió el usuario:',
-              data
-            );
-
-            return {
-              mensaje:
+          if (!data || data.success !== true) {
+            throw new Error(
+              data?.message ||
                 data?.mensaje ||
-                data?.message ||
-                'La función no confirmó la creación del usuario.',
-              code: data?.code || '',
-            };
+                'No se pudo registrar el usuario.'
+            );
           }
 
           return {
+            success: true,
             usuario: data.usuario,
+            mensaje:
+              data.message || 'Usuario registrado correctamente.',
           };
         }
       );
@@ -387,7 +371,7 @@ export default function NuevoUsuario() {
 
       setRegistroExitoso(true);
     } catch (error) {
-      console.error('Error al registrar usuario:', error);
+      log.error('Error al registrar usuario:', error);
 
       const mensaje =
         'No se pudo verificar el registro. Inténtalo nuevamente.';
@@ -454,8 +438,12 @@ export default function NuevoUsuario() {
       />
 
       <EncabezadoPetCare
-        onAbrirMenu={() => {}}
-        onAbrirNotificaciones={() => {}}
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Administración', ruta: '/administracion/administracion' },
+          { etiqueta: 'Gestión de usuarios', ruta: '/administracion/gestionUsuario' },
+          { etiqueta: 'Nuevo usuario' },
+        ]}
       />
 
       <KeyboardAvoidingView
@@ -467,95 +455,8 @@ export default function NuevoUsuario() {
           contentContainerStyle={styles.contenido}
           keyboardShouldPersistTaps="handled"
         >
-          {registroExitoso && usuarioRegistrado ? (
-            <View style={styles.tarjetaExito}>
-              <View style={styles.iconoExito}>
-                <Text style={styles.textoIconoExito}>✓</Text>
-              </View>
-
-              <Text style={styles.tituloExito}>
-                Registro exitoso
-              </Text>
-
-              <Text style={styles.mensajeExito}>
-                Los datos del usuario se registraron correctamente.
-              </Text>
-
-              <View style={styles.resumenUsuario}>
-                <Text style={styles.tituloResumen}>
-                  Resumen del usuario agregado
-                </Text>
-
-                <View style={styles.filaResumen}>
-                  <Text style={styles.etiquetaResumen}>
-                    Nombres y apellidos
-                  </Text>
-                  <Text style={styles.valorResumen}>
-                    {usuarioRegistrado.nombres}{' '}
-                    {usuarioRegistrado.apellidos}
-                  </Text>
-                </View>
-
-                <View style={styles.filaResumen}>
-                  <Text style={styles.etiquetaResumen}>DNI</Text>
-                  <Text style={styles.valorResumen}>
-                    {usuarioRegistrado.dni}
-                  </Text>
-                </View>
-
-                <View style={styles.filaResumen}>
-                  <Text style={styles.etiquetaResumen}>
-                    Correo electrónico
-                  </Text>
-                  <Text style={styles.valorResumen}>
-                    {usuarioRegistrado.correo}
-                  </Text>
-                </View>
-
-                <View style={styles.filaResumen}>
-                  <Text style={styles.etiquetaResumen}>Rol</Text>
-                  <Text style={styles.valorResumen}>
-                    {usuarioRegistrado.rol}
-                  </Text>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                style={styles.botonContinuar}
-                onPress={() =>
-                  router.replace('/administracion/gestionUsuario')
-                }
-                activeOpacity={0.8}
-              >
-                <Text style={styles.textoBotonContinuar}>
-                  Continuar a Gestión de usuarios
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
+          {(
             <>
-              <View style={styles.ruta}>
-                <TouchableOpacity
-                  onPress={() => router.replace('/inicio')}
-                >
-                  <Text style={styles.enlaceRuta}>Inicio</Text>
-                </TouchableOpacity>
-
-                <Text style={styles.separador}> / </Text>
-
-                <TouchableOpacity
-                  onPress={() =>
-                    router.replace('/administracion/gestionUsuario')
-                  }
-                >
-                  <Text style={styles.enlaceRuta}>
-                    Gestión de usuarios
-                  </Text>
-                </TouchableOpacity>
-
-                <Text style={styles.separador}> / </Text>
-                <Text style={styles.rutaActual}>Registro</Text>
-              </View>
 
               <View style={styles.encabezado}>
                 <Text style={styles.titulo}>
@@ -825,6 +726,87 @@ export default function NuevoUsuario() {
         </ScrollView>
       </KeyboardAvoidingView>
 
+      {/* Confirmación del registro como modal: al cerrarlo vuelve
+          a la lista de usuarios. */}
+      <Modal
+        visible={registroExitoso && Boolean(usuarioRegistrado)}
+        transparent
+        animationType="fade"
+        onRequestClose={irAListaUsuarios}
+      >
+        <View style={styles.fondoModal}>
+          <ScrollView
+            contentContainerStyle={styles.contenidoModalExito}
+            style={{ width: '100%' }}
+          >
+            {usuarioRegistrado ? (
+            <View style={styles.tarjetaExito}>
+              <View style={styles.iconoExito}>
+                <Text style={styles.textoIconoExito}>✓</Text>
+              </View>
+
+              <Text style={styles.tituloExito}>
+                Registro exitoso
+              </Text>
+
+              <Text style={styles.mensajeExito}>
+                Los datos del usuario se registraron correctamente.
+              </Text>
+
+              <View style={styles.resumenUsuario}>
+                <Text style={styles.tituloResumen}>
+                  Resumen del usuario agregado
+                </Text>
+
+                <View style={styles.filaResumen}>
+                  <Text style={styles.etiquetaResumen}>
+                    Nombres y apellidos
+                  </Text>
+                  <Text style={styles.valorResumen}>
+                    {usuarioRegistrado.nombres}{' '}
+                    {usuarioRegistrado.apellidos}
+                  </Text>
+                </View>
+
+                <View style={styles.filaResumen}>
+                  <Text style={styles.etiquetaResumen}>DNI</Text>
+                  <Text style={styles.valorResumen}>
+                    {usuarioRegistrado.dni}
+                  </Text>
+                </View>
+
+                <View style={styles.filaResumen}>
+                  <Text style={styles.etiquetaResumen}>
+                    Correo electrónico
+                  </Text>
+                  <Text style={styles.valorResumen}>
+                    {usuarioRegistrado.correo}
+                  </Text>
+                </View>
+
+                <View style={styles.filaResumen}>
+                  <Text style={styles.etiquetaResumen}>Rol</Text>
+                  <Text style={styles.valorResumen}>
+                    {usuarioRegistrado.rol}
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                style={styles.botonContinuar}
+                onPress={irAListaUsuarios}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.textoBotonContinuar}>
+                  Ir a la lista de usuarios
+                </Text>
+              </TouchableOpacity>
+            </View>
+            ) : null}
+          </ScrollView>
+        </View>
+      </Modal>
+
       <Modal
         visible={modalConfirmacionVisible}
         transparent
@@ -890,6 +872,13 @@ export default function NuevoUsuario() {
 }
 
 const styles = StyleSheet.create({
+  contenidoModalExito: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
+  },
   pantalla: {
     flex: 1,
     backgroundColor: C.fondo,

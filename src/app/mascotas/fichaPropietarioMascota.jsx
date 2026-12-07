@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/mascotas/fichaPropietarioMascota.jsx');
 /*
  * Archivo: src/app/mascotas/fichaPropietarioMascota.jsx
  *
@@ -44,6 +46,7 @@ import { supabase } from '../../services/supabase';
 
 import EncabezadoPetCare from '../../components/layout/EncabezadoPetCare';
 import MenuLateralDerecho from '../../components/layout/MenuLateralDerecho';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // ======================================================
 // PALETA DE COLORES PETCARE
@@ -167,7 +170,7 @@ export default function FichaPropietarioMascotaScreen() {
           .single();
 
         if (errorPerfil) {
-          console.error(
+          log.error(
             'Error al consultar el perfil:',
             errorPerfil.message
           );
@@ -183,7 +186,7 @@ export default function FichaPropietarioMascotaScreen() {
           setRolUsuario(data.rol || '');
         }
       } catch (err) {
-        console.error(
+        log.error(
           'Error al cargar el perfil:',
           err
         );
@@ -243,7 +246,7 @@ export default function FichaPropietarioMascotaScreen() {
 
       setPropietario(data);
     } catch (err) {
-      console.error(
+      log.error(
         'Error al consultar propietario:',
         err
       );
@@ -304,7 +307,7 @@ export default function FichaPropietarioMascotaScreen() {
       setMenuAbierto(false);
       router.replace('/');
     } catch (err) {
-      console.error(
+      log.error(
         'Error al cerrar sesión:',
         err
       );
@@ -323,7 +326,11 @@ export default function FichaPropietarioMascotaScreen() {
   function renderEncabezado() {
     return (
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mascotas', ruta: '/mascotas' },
+          { etiqueta: 'Propietario' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -458,20 +465,9 @@ export default function FichaPropietarioMascotaScreen() {
       >
         {/* Encabezado ordenado con botón de regreso. */}
         <View style={styles.encabezadoPagina}>
-          <TouchableOpacity
-            style={styles.botonVolver}
-            onPress={volverAMascota}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Volver a la ficha de la mascota"
-          >
-            <Text style={styles.flecha}>‹</Text>
-          </TouchableOpacity>
+          <BotonVolver onPress={volverAMascota} />
 
           <View style={styles.textosEncabezado}>
-            <Text style={styles.migas}>
-              Inicio / Mascotas / Propietario
-            </Text>
 
             <Text style={styles.titulo}>
               Datos del propietario

@@ -1,15 +1,17 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/recetas/recetasServicio.js');
 
 /**
  * ============================================================
  * PETCARE - SERVICIO DE RECETAS
- * RF53: Registrar y consultar recetas médicas.
  *
- * Responsabilidad:
- * Validar los datos y coordinar las operaciones del DAO.
+ * RF53: Registrar, consultar, editar y eliminar recetas.
+ * RF54: Gestionar la dieta asociada a una receta.
  *
- * IMPORTANTE:
+ * Arquitectura:
+ * Vista -> Controlador -> Servicio -> DAO -> Supabase.
+ *
  * La receta pertenece directamente a una atención.
- * No depende de actividades ni consultas.
  * ============================================================
  */
 
@@ -18,12 +20,12 @@ import {
   consultarRecetaPorIdDAO,
   consultarRecetasPorAtencionDAO,
   registrarRecetaDAO,
-  registrarDetalleRecetaDAO,
+  sincronizarDetalleRecetaDAO,
+  consultarUltimaPosologiaDAO,
+  editarRecetaCompletaDAO,
+  eliminarRecetaCompletaDAO,
 } from '../../dao/recetas/recetasDAO';
 
-/**
- * Validar identificadores numéricos positivos.
- */
 function validarIdentificador(valor, mensaje) {
   if (
     valor === undefined ||
@@ -43,22 +45,118 @@ function validarIdentificador(valor, mensaje) {
   return numero;
 }
 
+function normalizarMedicamentos(medicamentos) {
+  if (!Array.isArray(medicamentos)) {
+    throw new Error('La lista de medicamentos no es válida.');
+  }
+
+  const medicamentosUnicos = new Map();
+
+  medicamentos.forEach((medicamento, indice) => {
+    if (!medicamento || typeof medicamento !== 'object') {
+      throw new Error(
+        `Los datos del medicamento en la fila ${indice + 1} no son válidos.`
+      );
+    }
+
+    const medicamentoId = validarIdentificador(
+      medicamento.medicamento_id,
+      `Selecciona un medicamento válido en la fila ${indice + 1}.`
+    );
+
+    const dosis = String(medicamento.dosis ?? '').trim();
+    const frecuencia = String(medicamento.frecuencia ?? '').trim();
+
+    if (!dosis) {
+      throw new Error(
+        `Debes ingresar la dosis del medicamento ${indice + 1}.`
+      );
+    }
+
+    if (!frecuencia) {
+      throw new Error(
+        `Debes ingresar la frecuencia del medicamento ${indice + 1}.`
+      );
+    }
+
+    // Evita duplicar el mismo medicamento en una receta.
+    if (!medicamentosUnicos.has(medicamentoId)) {
+      medicamentosUnicos.set(medicamentoId, {
+        medicamento_id: medicamentoId,
+        condicion_ingesta:
+          String(medicamento.condicion_ingesta ?? '').trim() || null,
+        dosis,
+        frecuencia,
+        duracion_tratamiento:
+          String(medicamento.duracion_tratamiento ?? '').trim() || null,
+      });
+    }
+  });
+
+  return Array.from(medicamentosUnicos.values());
+}
+
+function normalizarDieta(dieta) {
+  if (dieta === null || dieta === undefined) {
+    return null;
+  }
+
+  if (typeof dieta !== 'object' || Array.isArray(dieta)) {
+    throw new Error('Los datos de la dieta no son válidos.');
+  }
+
+  const tipoDieta = String(dieta.tipo_dieta ?? '').trim();
+
+  if (!tipoDieta) {
+    throw new Error('Debes seleccionar un tipo de dieta.');
+  }
+
+  const detalle =
+    dieta.detalle_dieta &&
+    typeof dieta.detalle_dieta === 'object' &&
+    !Array.isArray(dieta.detalle_dieta)
+      ? dieta.detalle_dieta
+      : {};
+
+  const detalleNormalizado = Object.fromEntries(
+    Object.entries(detalle).map(([campo, valor]) => [
+      campo,
+      valor === null || valor === undefined
+        ? ''
+        : String(valor).trim(),
+    ])
+  );
+
+  const tieneDatos = Object.values(detalleNormalizado).some(
+    (valor) => valor.length > 0
+  );
+
+  if (!tieneDatos) {
+    throw new Error(
+      'Completa al menos uno de los campos de la dieta seleccionada.'
+    );
+  }
+
+  return {
+    tipo_dieta: tipoDieta,
+    detalle_dieta: detalleNormalizado,
+  };
+}
+
 /**
- * RF53:
- * Consultar medicamentos disponibles.
+ * RF53: Consultar medicamentos disponibles.
  */
 export async function obtenerMedicamentosServicio() {
   try {
     return await consultarMedicamentosDAO();
   } catch (error) {
-    console.error('Error consultando medicamentos:', error);
+    log.error('[RECETAS] Error consultando medicamentos:', error);
     throw error;
   }
 }
 
 /**
- * RF53:
- * Consultar una receta por su identificador.
+ * RF53: Consultar una receta completa.
  */
 export async function obtenerRecetaServicio(recetaId) {
   const id = validarIdentificador(
@@ -69,14 +167,13 @@ export async function obtenerRecetaServicio(recetaId) {
   try {
     return await consultarRecetaPorIdDAO(id);
   } catch (error) {
-    console.error('Error consultando receta:', error);
+    log.error('[RECETAS] Error consultando receta:', error);
     throw error;
   }
 }
 
 /**
- * RF53:
- * Consultar recetas asociadas directamente a una atención.
+ * RF53: Consultar recetas activas de una atención.
  */
 export async function obtenerRecetasPorAtencionServicio(atencionId) {
   const id = validarIdentificador(
@@ -87,8 +184,8 @@ export async function obtenerRecetasPorAtencionServicio(atencionId) {
   try {
     return await consultarRecetasPorAtencionDAO(id);
   } catch (error) {
-    console.error(
-      'Error consultando recetas de atención:',
+    log.error(
+      '[RECETAS] Error consultando recetas de atención:',
       error
     );
     throw error;
@@ -96,16 +193,7 @@ export async function obtenerRecetasPorAtencionServicio(atencionId) {
 }
 
 /**
- * RF53:
- * Registrar una receta médica.
- *
- * Datos:
- * - atencion_id
- * - diagnostico
- * - recomendaciones
- * - fecha_registro (opcional)
- *
- * No recibe actividad_id.
+ * RF53: Registrar receta directamente en una atención.
  */
 export async function registrarRecetaServicio(datos) {
   if (!datos || typeof datos !== 'object' || Array.isArray(datos)) {
@@ -117,18 +205,11 @@ export async function registrarRecetaServicio(datos) {
     'No se encontró una atención válida para registrar la receta.'
   );
 
-  const diagnostico = String(
-    datos.diagnostico ?? ''
-  ).trim();
-
-  const recomendaciones = String(
-    datos.recomendaciones ?? ''
-  ).trim();
-
   const datosNormalizados = {
     atencion_id: atencionId,
-    diagnostico: diagnostico || null,
-    recomendaciones: recomendaciones || null,
+    diagnostico: String(datos.diagnostico ?? '').trim() || null,
+    recomendaciones:
+      String(datos.recomendaciones ?? '').trim() || null,
   };
 
   if (datos.fecha_registro) {
@@ -144,14 +225,13 @@ export async function registrarRecetaServicio(datos) {
   try {
     return await registrarRecetaDAO(datosNormalizados);
   } catch (error) {
-    console.error('Error registrando receta:', error);
+    log.error('[RECETAS] Error registrando receta:', error);
     throw error;
   }
 }
 
 /**
- * RF53:
- * Registrar medicamentos asociados a una receta.
+ * RF53: Registrar medicamentos de una receta.
  */
 export async function registrarMedicamentosRecetaServicio(
   recetaId,
@@ -162,43 +242,131 @@ export async function registrarMedicamentosRecetaServicio(
     'El identificador de la receta no es válido.'
   );
 
-  if (!Array.isArray(medicamentos) || medicamentos.length === 0) {
+  if (!Array.isArray(medicamentos)) {
+    throw new Error('La lista de medicamentos no es válida.');
+  }
+
+  if (medicamentos.length === 0) {
     return [];
   }
 
-  const detalles = medicamentos.map((medicamento, indice) => {
-    const medicamentoId = validarIdentificador(
-      medicamento.medicamento_id,
-      `Selecciona un medicamento válido en la fila ${indice + 1}.`
-    );
+  const medicamentosNormalizados =
+    normalizarMedicamentos(medicamentos);
 
-    const dosis = String(
-      medicamento.dosis ?? ''
-    ).trim();
+  const detalles = medicamentosNormalizados.map((medicamento) => ({
+    receta_id: id,
+    ...medicamento,
+  }));
 
-    if (!dosis) {
+  try {
+    // Idempotente: si el guardado se ejecuta dos veces (doble
+    // toque), la receta sigue con un registro por medicamento.
+    return await sincronizarDetalleRecetaDAO(id, detalles);
+  } catch (error) {
+    log.error('[RECETAS] Error registrando medicamentos:', error);
+    throw error;
+  }
+}
+
+/**
+ * RF53 y RF54: Editar receta, medicamentos y dieta.
+ */
+export async function editarRecetaServicio(datos) {
+  if (!datos || typeof datos !== 'object' || Array.isArray(datos)) {
+    throw new Error('Debes proporcionar los datos de la receta.');
+  }
+
+  const recetaId = validarIdentificador(
+    datos.receta_id,
+    'El identificador de la receta no es válido.'
+  );
+
+  const medicamentos = normalizarMedicamentos(
+    datos.medicamentos ?? []
+  );
+
+  const dieta = normalizarDieta(datos.dieta);
+
+  const datosNormalizados = {
+    receta_id: recetaId,
+    diagnostico: String(datos.diagnostico ?? '').trim() || null,
+    recomendaciones:
+      String(datos.recomendaciones ?? '').trim() || null,
+    medicamentos,
+    dieta,
+  };
+
+  try {
+    const resultado =
+      await editarRecetaCompletaDAO(datosNormalizados);
+
+    if (resultado !== true) {
       throw new Error(
-        `Debes ingresar la dosis del medicamento ${indice + 1}.`
+        'No se confirmó la actualización de la receta.'
       );
     }
 
-    return {
-      receta_id: id,
-      medicamento_id: medicamentoId,
-      condicion_ingesta:
-        String(medicamento.condicion_ingesta ?? '').trim() || null,
-      dosis,
-      frecuencia:
-        String(medicamento.frecuencia ?? '').trim() || null,
-      duracion_tratamiento:
-        String(medicamento.duracion_tratamiento ?? '').trim() || null,
-    };
-  });
+    return resultado;
+  } catch (error) {
+    log.error('[RECETAS] Error editando receta:', error);
+    throw error;
+  }
+}
+
+/**
+ * RF53: Eliminar lógicamente una receta.
+ */
+export async function eliminarRecetaServicio(recetaId) {
+  const id = validarIdentificador(
+    recetaId,
+    'El identificador de la receta no es válido.'
+  );
 
   try {
-    return await registrarDetalleRecetaDAO(detalles);
+    const resultado = await eliminarRecetaCompletaDAO(id);
+
+    if (
+      resultado?.correcto !== true ||
+      resultado?.eliminado !== true
+    ) {
+      throw new Error(
+        'No se confirmó la eliminación lógica de la receta.'
+      );
+    }
+
+    return resultado;
   } catch (error) {
-    console.error('Error registrando medicamentos:', error);
+    log.error('[RECETAS] Error eliminando receta:', error);
     throw error;
+  }
+}
+
+
+/**
+ * RF53: al elegir un medicamento se completan dosis, frecuencia,
+ * duración e indicaciones con su última posología registrada; si no
+ * tiene ninguna, la dosis toma la concentración del catálogo.
+ */
+export async function obtenerPosologiaSugeridaServicio(medicamento) {
+  const base = {
+    dosis: String(medicamento?.concentracion ?? '').trim(),
+    frecuencia: '',
+    duracion_tratamiento: '',
+    condicion_ingesta: '',
+  };
+
+  try {
+    const ultima = await consultarUltimaPosologiaDAO(medicamento?.medicamento_id);
+
+    if (!ultima) return base;
+
+    return {
+      dosis: String(ultima.dosis ?? '').trim() || base.dosis,
+      frecuencia: String(ultima.frecuencia ?? '').trim(),
+      duracion_tratamiento: String(ultima.duracion_tratamiento ?? '').trim(),
+      condicion_ingesta: String(ultima.condicion_ingesta ?? '').trim(),
+    };
+  } catch (error) {
+    return base;
   }
 }

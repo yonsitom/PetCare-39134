@@ -14,6 +14,12 @@ import {
 import {
   enriquecerAtencionSeguimiento,
   obtenerDetalleCompletoActividad,
+  listarAtencionesSeguimientoServicio,
+  obtenerSeguimientoAtencionServicio,
+  obtenerSeguimientoActividadServicio,
+  listarMascotasSeguimientoServicio,
+  obtenerHistorialMascotaServicio,
+  obtenerEvolucionesMascotaServicio,
 } from '../../services/atencion/seguimientoDetalleServicio';
 
 /**
@@ -72,4 +78,35 @@ export async function consultarDetalleAtencionCompletoControlador(
   }
 
   return atencion;
+}
+
+// ============================================================
+// SEGUIMIENTO EN 3 PANTALLAS
+// lista de atenciones -> detalle de atención -> detalle de actividad
+// ============================================================
+
+export async function listarAtencionesSeguimientoControlador() {
+  return listarAtencionesSeguimientoServicio();
+}
+
+export async function consultarSeguimientoAtencionControlador(atencionId) {
+  return obtenerSeguimientoAtencionServicio(atencionId);
+}
+
+export async function consultarSeguimientoActividadControlador(actividadId) {
+  return obtenerSeguimientoActividadServicio(actividadId);
+}
+
+// Seguimiento de mascotas (rediseño): mascota -> historial ->
+// atención (Actividades / Recetas / Evolución) -> evoluciones.
+export async function listarMascotasSeguimientoControlador() {
+  return listarMascotasSeguimientoServicio();
+}
+
+export async function consultarHistorialMascotaSeguimientoControlador(numeroHistoria) {
+  return obtenerHistorialMascotaServicio(numeroHistoria);
+}
+
+export async function consultarEvolucionesMascotaControlador(numeroHistoria) {
+  return obtenerEvolucionesMascotaServicio(numeroHistoria);
 }

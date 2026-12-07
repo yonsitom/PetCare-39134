@@ -1,6 +1,9 @@
+import { createLogger } from '../utils/logger';
+const log = createLogger('src/app/index.jsx');
 ﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   SafeAreaView,
   ScrollView,
   StatusBar,
@@ -8,6 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
+
 import { router } from 'expo-router';
 import { supabase } from '../services/supabase';
 
@@ -70,7 +74,7 @@ export default function PantallaInicioSesion() {
           return;
         }
       } catch (error) {
-        console.error(
+        log.error(
           'RF04 - Error al comprobar la sesión:',
           error?.message || error
         );
@@ -117,14 +121,14 @@ export default function PantallaInicioSesion() {
     limpiarMensaje();
 
     try {
-      console.log('RF01: iniciando autenticación.');
+      log.debug('RF01: iniciando autenticación.');
 
       const resultado = await controladorRef.current.iniciarSesion(
         correo,
         contrasena
       );
 
-      console.log('RF01: resultado del controlador:', {
+      log.debug('RF01: resultado del controlador:', {
         autenticado: resultado?.autenticado,
         redirigir: resultado?.redirigir,
         tipoMensaje: resultado?.tipoMensaje,
@@ -143,12 +147,12 @@ export default function PantallaInicioSesion() {
       navegando.current = true;
       setInicioExitoso(true);
 
-      console.log('RF01: navegando al panel /inicio.');
+      log.debug('RF01: navegando al panel /inicio.');
 
       // Navegar directamente, sin depender de un temporizador.
       router.replace('/inicio');
     } catch (error) {
-      console.error('RF01 - Error al iniciar sesión:', error);
+      log.error('RF01 - Error al iniciar sesión:', error);
 
       if (componenteActivo.current) {
         navegando.current = false;
@@ -198,10 +202,13 @@ const recuperarContrasena = () => {
         keyboardShouldPersistTaps="handled"
       >
         <View style={estilos.encabezado}>
-          <View style={estilos.contenedorLogo}>
-            <Text style={estilos.logo}>🐾</Text>
-          </View>
-
+<View style={estilos.contenedorLogo}>
+  <Image
+    source={require('../../assets/images/icon.png')}
+    style={estilos.logoImagen}
+    resizeMode="contain"
+  />
+</View>
           <Text style={estilos.nombreAplicacion}>PetCare</Text>
           <Text style={estilos.descripcionAplicacion}>
             Clínica Veterinaria
@@ -279,4 +286,9 @@ const estilos = StyleSheet.create({
     color: '#858D89',
     textAlign: 'center',
   },
+logoImagen: {
+  width: 70,
+  height: 70,
+  borderRadius: 35,
+},
 });

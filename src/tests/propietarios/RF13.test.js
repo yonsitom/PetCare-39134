@@ -12,6 +12,8 @@ import {
 } from '../../dao/propietario/propietarioDAO';
 
 jest.mock('expo-router', () => ({
+  // La lista se recarga al recibir el foco (useFocusEffect).
+  useFocusEffect: (efecto) => require('react').useEffect(efecto, [efecto]),
   router: {
     push: jest.fn(),
     replace: jest.fn(),
@@ -65,6 +67,8 @@ jest.mock('../../dao/propietario/propietarioDAO', () => ({
   consultarPropietarios: jest.fn(),
   consultarMascotasPorPropietario: jest.fn(),
   consultarPropietarioPorId: jest.fn(),
+  buscarPorCriterio: jest.fn(),
+  actualizarEstado: jest.fn(),
 }));
 
 describe('RF13 - Consultar la información de un propietario', () => {
@@ -100,7 +104,7 @@ describe('RF13 - Consultar la información de un propietario', () => {
       { mascota_id: 'mas-002', nombre: 'Luna' },
     ]);
 
-    render(<PantallaPropietarios />);
+    await render(<PantallaPropietarios />);
 
     await waitFor(() => {
       expect(screen.getByText('Juan Pérez')).toBeTruthy();
@@ -113,7 +117,7 @@ describe('RF13 - Consultar la información de un propietario', () => {
   test('CP02 - muestra el mensaje cuando no hay propietarios registrados', async () => {
     consultarPropietarios.mockResolvedValue([]);
 
-    render(<PantallaPropietarios />);
+    await render(<PantallaPropietarios />);
 
     await waitFor(() => {
       expect(
@@ -131,7 +135,7 @@ describe('RF13 - Consultar la información de un propietario', () => {
 
     consultarPropietarioPorId.mockRejectedValue(error);
 
-    render(<FichaPropietario />);
+    await render(<FichaPropietario />);
 
     await waitFor(() => {
       expect(
@@ -150,7 +154,7 @@ describe('RF13 - Consultar la información de un propietario', () => {
       new Error('Error interno de Supabase')
     );
 
-    render(<FichaPropietario />);
+    await render(<FichaPropietario />);
 
     await waitFor(() => {
       expect(
@@ -167,7 +171,7 @@ describe('RF13 - Consultar la información de un propietario', () => {
       new Error('Error interno de Supabase')
     );
 
-    render(<PantallaPropietarios />);
+    await render(<PantallaPropietarios />);
 
     await waitFor(() => {
       expect(
@@ -177,4 +181,14 @@ describe('RF13 - Consultar la información de un propietario', () => {
       ).toBeTruthy();
     });
   });
+  test('CP04 - solo consulta propietarios activos (filtro en la consulta)', async () => {
+    consultarPropietarios.mockResolvedValue([]);
+
+    await render(<PantallaPropietarios />);
+
+    await waitFor(() => {
+      expect(consultarPropietarios).toHaveBeenCalledWith({ estado: 'Activo' });
+    });
+  });
+
 });

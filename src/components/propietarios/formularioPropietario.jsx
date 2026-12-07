@@ -79,6 +79,10 @@ export default function FormularioPropietario({
   guardando = false,
   onCancelar,
   onContinuar,
+  // Contenido extra debajo de los datos personales (p. ej. la
+  // sección "Contacto de referencia" del registro).
+  seccionAdicional = null,
+  mensajeGeneral = '',
 }) {
   const referencias = useRef({});
 
@@ -151,6 +155,14 @@ export default function FormularioPropietario({
           </View>
         );
       })}
+
+      {seccionAdicional}
+
+      {mensajeGeneral ? (
+        <View style={estilos.mensajeGeneral} accessibilityLiveRegion="polite">
+          <Text style={estilos.textoMensaje}>{mensajeGeneral}</Text>
+        </View>
+      ) : null}
 
       <Text style={estilos.nota}>
         Los campos marcados con * son obligatorios.

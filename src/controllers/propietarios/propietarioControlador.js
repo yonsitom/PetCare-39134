@@ -19,9 +19,35 @@ import {
   crearPropietarioEstadoServicio,
 } from '../../services/propietario/propietarioEstadoServicio';
 
+import {
+  consultarContactosPorPropietarioDAO,
+  eliminarContactosPropietarioDAO,
+  guardarContactoPropietarioDAO,
+  registrarPropietarioConContactoDAO,
+} from '../../dao/propietario/contactosReferenciaDAO';
+
+import {
+  crearContactoReferenciaServicio,
+  validarContactoReferencia,
+  PARENTESCOS,
+  CONTACTO_VACIO,
+} from '../../services/propietario/contactoReferenciaServicio';
+
+// La vista usa estas reglas del contacto a través del controlador.
+export { validarContactoReferencia, PARENTESCOS, CONTACTO_VACIO };
+
 // ============================================================
 // CREAR SERVICIO DE ESTADO
 // ============================================================
+
+const contactoReferenciaServicio = crearContactoReferenciaServicio({
+  registrarPropietario: propietarioDAO.registrarPropietario,
+  registrarPropietarioConContacto: registrarPropietarioConContactoDAO,
+  actualizarPropietario: propietarioDAO.actualizarPropietario,
+  consultarContactos: consultarContactosPorPropietarioDAO,
+  guardarContacto: guardarContactoPropietarioDAO,
+  eliminarContactos: eliminarContactosPropietarioDAO,
+});
 
 const propietarioEstadoServicio =
   crearPropietarioEstadoServicio({
@@ -59,10 +85,11 @@ function obtenerMensajeError(error, mensajePredeterminado) {
 // RF12 - LISTAR PROPIETARIOS
 // ============================================================
 
-export async function listarPropietarios() {
+// filtros.estado: 'Activo' | 'Inactivo' (opcional).
+export async function listarPropietarios(filtros = {}) {
   try {
     const propietarios =
-      await propietarioDAO.consultarPropietarios();
+      await propietarioDAO.consultarPropietarios(filtros);
 
     return respuestaExitosa(
       propietarios,
@@ -195,6 +222,108 @@ export async function registrarPropietario(datos) {
 }
 
 // ============================================================
+// REGISTRAR PROPIETARIO (CON CONTACTO DE REFERENCIA OPCIONAL)
+// opciones: { agregarContacto: boolean, contacto: {...} }
+// Devuelve la respuesta uniforme; en caso de error incluye
+// `codigo` y `errores` (por campo) para que la vista los muestre.
+// ============================================================
+
+export async function registrarPropietarioConContacto(datos, opciones = {}) {
+  if (!datos || typeof datos !== 'object') {
+    return respuestaFallida('Debe proporcionar los datos del propietario.');
+  }
+
+  try {
+    const resultado =
+      await contactoReferenciaServicio.registrarPropietarioConContactoServicio(
+        datos,
+        opciones
+      );
+
+    return respuestaExitosa(
+      resultado,
+      resultado.contacto
+        ? 'Propietario y contacto de referencia registrados correctamente.'
+        : 'Propietario registrado correctamente.'
+    );
+  } catch (error) {
+    return {
+      ...respuestaFallida(
+        obtenerMensajeError(error, 'No se pudo registrar al propietario.'),
+        error
+      ),
+      codigo: error?.code ?? null,
+      errores: error?.errores ?? null,
+    };
+  }
+}
+
+// ============================================================
+// EDITAR PROPIETARIO: CONTACTO DE REFERENCIA
+// ============================================================
+
+// datos: { contacto | null, disponible } (disponible = false si la
+// tabla aún no existe en la base).
+export async function obtenerContactoPropietario(propietarioId) {
+  if (!propietarioId) {
+    return respuestaFallida('El identificador del propietario es obligatorio.');
+  }
+
+  try {
+    const resultado =
+      await contactoReferenciaServicio.obtenerContactoPropietarioServicio(propietarioId);
+
+    return respuestaExitosa(resultado, 'Contacto de referencia consultado.');
+  } catch (error) {
+    return respuestaFallida(
+      obtenerMensajeError(error, 'No se pudo consultar el contacto de referencia.'),
+      error
+    );
+  }
+}
+
+// opciones: { agregarContacto, contacto, contactoId }
+export async function actualizarPropietarioConContacto(propietarioId, datos, opciones = {}) {
+  if (!propietarioId) {
+    return respuestaFallida('El identificador del propietario es obligatorio.');
+  }
+
+  if (!datos || typeof datos !== 'object') {
+    return respuestaFallida('Debe proporcionar los datos que desea actualizar.');
+  }
+
+  try {
+    const resultado =
+      await contactoReferenciaServicio.actualizarPropietarioConContactoServicio(
+        propietarioId,
+        datos,
+        opciones
+      );
+
+    const mensajes = {
+      agregado: 'Los datos del propietario y su contacto de referencia fueron guardados correctamente.',
+      modificado: 'Los datos del propietario y su contacto de referencia fueron actualizados correctamente.',
+      eliminado: 'Los datos del propietario fueron actualizados y se quitó el contacto de referencia.',
+    };
+
+    return respuestaExitosa(
+      resultado,
+      mensajes[resultado.accionContacto] ??
+        'Los datos del propietario fueron actualizados correctamente.'
+    );
+  } catch (error) {
+    return {
+      ...respuestaFallida(
+        obtenerMensajeError(error, 'No se pudo actualizar al propietario.'),
+        error
+      ),
+      codigo: error?.code ?? null,
+      errores: error?.errores ?? null,
+    };
+  }
+}
+
+// ============================================================
 // ACTUALIZAR PROPIETARIO
 // ============================================================
 
@@ -304,6 +433,7 @@ const propietarioControlador = {
   obtenerMascotasPorPropietario,
   validarDisponibilidad,
   registrarPropietario,
+  registrarPropietarioConContacto,
   actualizarPropietario,
   buscarPropietario,
   gestionarEstado,

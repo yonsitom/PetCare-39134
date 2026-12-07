@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/mascotas/editarMascota.jsx');
 /**
  * ======================================================
  * PETCARE - EDITAR MASCOTA
@@ -58,6 +60,7 @@ import {
   validarDatosEdicionMascota,
   obtenerMensajeErrorEdicionMascota,
 } from '../../utils/validacionesEdicionMascota';
+import BotonVolver from '../../components/layout/BotonVolver';
 
 // ======================================================
 // MENSAJES RF18
@@ -142,7 +145,7 @@ export default function EditarMascotaScreen() {
           .single();
 
         if (errorPerfil) {
-          console.error(
+          log.error(
             'Error al consultar el perfil:',
             errorPerfil
           );
@@ -157,7 +160,7 @@ export default function EditarMascotaScreen() {
           setRolUsuario(data.rol || '');
         }
       } catch (err) {
-        console.error(
+        log.error(
           'Error al cargar el perfil:',
           err
         );
@@ -201,7 +204,7 @@ export default function EditarMascotaScreen() {
         );
       }
     } catch (err) {
-      console.error(
+      log.error(
         'Error al cargar la mascota para editar:',
         err
       );
@@ -359,7 +362,7 @@ export default function EditarMascotaScreen() {
         },
       });
     } catch (err) {
-      console.error(
+      log.error(
         'Error técnico al actualizar la mascota:',
         err
       );
@@ -400,7 +403,7 @@ export default function EditarMascotaScreen() {
       setMenuAbierto(false);
       router.replace('/');
     } catch (err) {
-      console.error(
+      log.error(
         'Error al cerrar sesión:',
         err
       );
@@ -424,7 +427,11 @@ export default function EditarMascotaScreen() {
       />
 
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mascotas', ruta: '/mascotas' },
+          { etiqueta: 'Editar mascota' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
         onAbrirNotificaciones={() =>
           Alert.alert(
@@ -448,20 +455,9 @@ export default function EditarMascotaScreen() {
       ) : !mascota ? (
         <View style={styles.contenido}>
           <View style={styles.encabezadoPagina}>
-            <TouchableOpacity
-              style={styles.botonVolver}
-              onPress={volver}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel="Volver"
-            >
-              <Text style={styles.flechaVolver}>‹</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={volver} />
 
             <View style={styles.bloqueTitulo}>
-              <Text style={styles.migas}>
-                Inicio / Mascotas / Edición
-              </Text>
 
               <Text style={styles.titulo}>
                 Editar mascota
@@ -495,21 +491,9 @@ export default function EditarMascotaScreen() {
         <View style={styles.contenido}>
           {/* ENCABEZADO DE PÁGINA */}
           <View style={styles.encabezadoPagina}>
-            <TouchableOpacity
-              style={styles.botonVolver}
-              onPress={volver}
-              disabled={guardando}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel="Volver a la pantalla anterior"
-            >
-              <Text style={styles.flechaVolver}>‹</Text>
-            </TouchableOpacity>
+            <BotonVolver onPress={volver} disabled={guardando} />
 
             <View style={styles.bloqueTitulo}>
-              <Text style={styles.migas}>
-                Inicio / Mascotas / Edición
-              </Text>
 
               <Text style={styles.titulo}>
                 Editar mascota

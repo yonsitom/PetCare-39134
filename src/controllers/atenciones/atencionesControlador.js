@@ -1,3 +1,7 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/controllers/atenciones/atencionesControlador.js');
+import { consultarMascotas } from '../../dao/mascotas/mascotaDAO';
+import { agruparAtencionesPorMascota } from '../../services/atencion/mascotasAtencionesServicio';
 import {
   consultarAtenciones,
   consultarMascotasParaAtencion,
@@ -8,9 +12,9 @@ import {
 } from '../../dao/atencion/atencionesDAO';
 
 import {
-  programarCita as programarCitaServicio,
+  programarCitaConActividades as programarCitaServicio,
   cancelarCita as cancelarCitaServicio,
-} from '../../services/servicios/citasServicio';
+} from '../../services/citas/citasServicio';
 
 import {
   obtenerDatosConsultaServicio,
@@ -34,8 +38,26 @@ export async function listarMascotasParaRegistro() {
 /**
  * RF21: listar las atenciones registradas.
  */
-export async function listarAtenciones() {
-  return consultarAtenciones();
+// filtros.estado: 'Todas' | 'Activa' | 'Finalizada'.
+export async function listarAtenciones(filtros = {}) {
+  const estado = filtros?.estado;
+
+  return consultarAtenciones({
+    estado: estado === 'Activa' || estado === 'Finalizada' ? estado : undefined,
+  });
+}
+
+/**
+ * Módulo Atenciones: lista de mascotas (con su historial de
+ * atenciones) para buscar y elegir una mascota.
+ */
+export async function listarMascotasConAtenciones() {
+  const [mascotas, atenciones] = await Promise.all([
+    consultarMascotas(),
+    consultarAtenciones(),
+  ]);
+
+  return agruparAtencionesPorMascota(mascotas, atenciones);
 }
 
 /**
@@ -309,7 +331,7 @@ export async function verificarEstadoActividadesAtencion(atencionId) {
   try {
     actividades = await consultarActividadesPorAtencion(atencionId);
   } catch (error) {
-    console.error(
+    log.error(
       'RF26: no se pudo verificar el estado de las actividades:',
       error?.message ?? error
     );
@@ -357,6 +379,9 @@ export async function verificarEstadoActividadesAtencion(atencionId) {
 }
 /**
  * RF51: programar una cita de atención veterinaria.
+ * Siempre con sus actividades (la cita queda vinculada a la
+ * atención y a sus actividades): ya no se crean citas sin
+ * actividades, que era el origen de "realizadas sin actividades".
  */
 export async function programarCita(datos) {
   return programarCitaServicio(datos);

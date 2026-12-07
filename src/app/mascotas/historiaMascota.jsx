@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/app/mascotas/historiaMascota.jsx');
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -160,7 +162,7 @@ export default function HistoriaMascotaScreen() {
         .maybeSingle();
 
       if (error) {
-        console.warn(
+        log.warn(
           'No se pudieron recuperar los datos del perfil:',
           error.message
         );
@@ -170,7 +172,7 @@ export default function HistoriaMascotaScreen() {
       setNombreUsuario(data?.nombre_completo || '');
       setRolUsuario(data?.rol || '');
     } catch (error) {
-      console.warn('No se pudo consultar el perfil del usuario:', error);
+      log.warn('No se pudo consultar el perfil del usuario:', error);
     }
   }, []);
 
@@ -204,7 +206,7 @@ export default function HistoriaMascotaScreen() {
         setTipoMensaje('vacio');
       }
     } catch (error) {
-      console.error('RF20: Error al consultar el historial:', error);
+      log.error('RF20: Error al consultar el historial:', error);
 
       setMascota(seleccionada);
       setAtenciones([]);
@@ -251,7 +253,7 @@ export default function HistoriaMascotaScreen() {
         await consultarHistorial(coincidencias[0]);
       }
     } catch (error) {
-      console.error('RF20: Error al buscar la mascota:', error);
+      log.error('RF20: Error al buscar la mascota:', error);
       setMensaje(MENSAJE_ERROR);
       setTipoMensaje('error');
     } finally {
@@ -284,7 +286,7 @@ export default function HistoriaMascotaScreen() {
     const { error } = await supabase.auth.signOut();
 
     if (error) {
-      console.error('Error al cerrar sesión:', error.message);
+      log.error('Error al cerrar sesión:', error.message);
       return;
     }
 
@@ -310,9 +312,12 @@ export default function HistoriaMascotaScreen() {
   return (
     <SafeAreaView style={estilos.contenedor}>
       <EncabezadoPetCare
-        titulo="PetCare"
+        migas={[
+          { etiqueta: 'Inicio', ruta: '/inicio' },
+          { etiqueta: 'Mascotas', ruta: '/mascotas' },
+          { etiqueta: 'Historia clínica' },
+        ]}
         onAbrirMenu={() => setMenuAbierto(true)}
-        onAbrirNotificaciones={() => {}}
       />
 
       <ScrollView
@@ -327,17 +332,6 @@ export default function HistoriaMascotaScreen() {
           />
         }
       >
-        <View style={estilos.migas}>
-          <Pressable onPress={() => router.replace('/inicio')}>
-            <Text style={estilos.textoMiga}>Inicio</Text>
-          </Pressable>
-
-          <Text style={estilos.textoMiga}> / </Text>
-
-          <Text style={estilos.migaActual}>
-            Historial de mascota
-          </Text>
-        </View>
 
         <Text style={estilos.titulo}>
           Historial de atención

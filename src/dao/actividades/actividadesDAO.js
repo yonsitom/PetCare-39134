@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/dao/actividades/actividadesDAO.js');
 
 /**
  * ============================================================
@@ -27,6 +29,7 @@
  */
 
 import { supabase } from '../../services/supabase';
+import { medicamentosActividadUnicos } from '../../utils/registrosUnicos';
 
 export const ESTADOS_ACTIVIDAD = [
   'Pendiente',
@@ -157,7 +160,7 @@ function normalizarDetalle(detalle) {
         return convertido;
       }
     } catch (error) {
-      console.warn(
+      log.warn(
         '[PetCare] No se pudo interpretar el detalle JSONB:',
         error
       );
@@ -207,10 +210,10 @@ async function consultarActividadesVigentesSinEnriquecer(atencionId) {
     .from('actividades')
     .select(SELECT_ACTIVIDAD_CON_TIPO)
     .eq('atencion_id', Number(atencionId))
-    .order('fecha_prevista', { ascending: true });
+    .order('fecha_registro', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando actividades vigentes:',
       error
     );
@@ -233,7 +236,7 @@ async function obtenerUsuarioAutenticado() {
   const { data, error } = await supabase.auth.getUser();
 
   if (error) {
-    console.error(
+    log.error(
       'Error obteniendo usuario autenticado:',
       error
     );
@@ -278,7 +281,7 @@ async function enriquecerActividadConCreador(actividad) {
     .maybeSingle();
 
   if (error) {
-    console.error(
+    log.error(
       'RF24: no se pudo consultar el perfil del creador:',
       error
     );
@@ -325,7 +328,7 @@ async function enriquecerListaConCreadores(actividades) {
     .in('perfil_id', ids);
 
   if (error) {
-    console.error(
+    log.error(
       'No se pudieron recuperar los responsables de las actividades:',
       error
     );
@@ -384,7 +387,7 @@ async function consultarDatosAtencionYMascota(actividad) {
     .maybeSingle();
 
   if (errorAtencion) {
-    console.error(
+    log.error(
       'RF24: error consultando la atención asociada:',
       errorAtencion
     );
@@ -423,7 +426,7 @@ async function consultarDatosAtencionYMascota(actividad) {
     .maybeSingle();
 
   if (errorMascota) {
-    console.error(
+    log.error(
       'RF24: error consultando la mascota asociada:',
       errorMascota
     );
@@ -460,7 +463,7 @@ async function obtenerTipoCompatibleBD(datos) {
       .maybeSingle();
 
     if (error) {
-      console.error(
+      log.error(
         'RF29: error consultando el tipo de actividad:',
         error
       );
@@ -506,7 +509,7 @@ async function obtenerTipoCompatibleBD(datos) {
   const tipoBD = TIPOS_ACTIVIDAD_BD[codigo];
 
   if (!tipoBD) {
-    console.error(
+    log.error(
       'RF29: código de tipo de actividad no reconocido:',
       {
         tipo_id: datos.tipo_id,
@@ -537,7 +540,7 @@ async function consultarMedicamentosAsociados(actividadId) {
     .eq('actividad_id', actividadId);
 
   if (error) {
-    console.error(
+    log.error(
       'RF24: error consultando medicamentos asociados:',
       error
     );
@@ -547,9 +550,10 @@ async function consultarMedicamentosAsociados(actividadId) {
     );
   }
 
-  const lista = Array.isArray(asociaciones)
-    ? asociaciones
-    : [];
+  // Un medicamento una sola vez por actividad.
+  const lista = medicamentosActividadUnicos(
+    Array.isArray(asociaciones) ? asociaciones : []
+  );
 
   if (lista.length === 0) return [];
 
@@ -579,7 +583,7 @@ async function consultarMedicamentosAsociados(actividadId) {
       .in('medicamento_id', ids);
 
   if (errorCatalogo) {
-    console.error(
+    log.error(
       'RF24: error consultando catálogo de medicamentos asociados:',
       errorCatalogo
     );
@@ -623,7 +627,7 @@ async function consultarVacunasAsociadas(actividadId) {
     .eq('actividad_id', actividadId);
 
   if (error) {
-    console.error(
+    log.error(
       'RF24: error consultando vacunas asociadas:',
       error
     );
@@ -633,9 +637,10 @@ async function consultarVacunasAsociadas(actividadId) {
     );
   }
 
-  const lista = Array.isArray(asociaciones)
-    ? asociaciones
-    : [];
+  // Un medicamento una sola vez por actividad.
+  const lista = medicamentosActividadUnicos(
+    Array.isArray(asociaciones) ? asociaciones : []
+  );
 
   if (lista.length === 0) return [];
 
@@ -665,7 +670,7 @@ async function consultarVacunasAsociadas(actividadId) {
       .in('medicamento_id', ids);
 
   if (errorCatalogo) {
-    console.error(
+    log.error(
       'RF24: error consultando catálogo de vacunas asociadas:',
       errorCatalogo
     );
@@ -728,7 +733,7 @@ export async function consultarActividadesPorEstado(estado = null) {
     const { data, error } = await consulta;
 
     if (error) {
-      console.error('RF10: error consultando actividades:', error);
+      log.error('RF10: error consultando actividades:', error);
       throw new Error(MENSAJE_ERROR_ACTIVIDADES);
     }
 
@@ -738,13 +743,9 @@ export async function consultarActividadesPorEstado(estado = null) {
       await enriquecerListaConCreadores(vigentes);
 
     return enriquecidas.sort((a, b) => {
-      const fechaA = obtenerTiempo(
-        a.fecha_registro ?? a.fecha_prevista
-      );
+      const fechaA = obtenerTiempo(a.fecha_registro);
 
-      const fechaB = obtenerTiempo(
-        b.fecha_registro ?? b.fecha_prevista
-      );
+      const fechaB = obtenerTiempo(b.fecha_registro);
 
       return fechaB - fechaA;
     });
@@ -756,7 +757,7 @@ export async function consultarActividadesPorEstado(estado = null) {
       throw error;
     }
 
-    console.error('RF10: error inesperado:', error);
+    log.error('RF10: error inesperado:', error);
     throw new Error(MENSAJE_ERROR_ACTIVIDADES);
   }
 }
@@ -771,12 +772,38 @@ export async function consultarActividadesPorAtencion(atencionId) {
     'No se indicó la atención que desea consultar.'
   );
 
-  const actividades =
-    await consultarActividadesVigentesSinEnriquecer(atencionId);
+  try {
+    log.debug(
+      '[ACTIVIDADES DAO] Consultando actividades de atención:',
+      atencionId
+    );
 
-  return await enriquecerListaConCreadores(actividades);
+    const actividades =
+      await consultarActividadesVigentesSinEnriquecer(atencionId);
+
+    log.debug(
+      '[ACTIVIDADES DAO] Actividades encontradas:',
+      actividades?.length ?? 0
+    );
+
+    const actividadesConCreadores =
+      await enriquecerListaConCreadores(actividades);
+
+    log.debug(
+      '[ACTIVIDADES DAO] Actividades enriquecidas:',
+      actividadesConCreadores?.length ?? 0
+    );
+
+    return actividadesConCreadores;
+  } catch (error) {
+    log.error(
+      '[ACTIVIDADES DAO] Error en consultarActividadesPorAtencion:',
+      error
+    );
+
+    throw error;
+  }
 }
-
 /* ============================================================
    RF24 — CONSULTAR UNA ACTIVIDAD POR ID
    ============================================================ */
@@ -797,7 +824,7 @@ export async function consultarActividadPorId(actividadId) {
       .maybeSingle();
 
     if (error) {
-      console.error(
+      log.error(
         'RF24: error consultando detalle de actividad:',
         error
       );
@@ -847,7 +874,7 @@ export async function consultarActividadPorId(actividadId) {
       vacunas_asociadas: vacunasAsociadas,
     };
   } catch (error) {
-    console.error(
+    log.error(
       'RF24: error obteniendo actividad:',
       error
     );
@@ -881,7 +908,7 @@ export async function validarQueNoExistaActividadAbierta(
     .limit(1);
 
   if (error) {
-    console.error(
+    log.error(
       'Error verificando atenciones activas:',
       error
     );
@@ -935,7 +962,7 @@ export async function verificarAtencionListaParaFinalizar(
     .maybeSingle();
 
   if (errorAtencion) {
-    console.error(
+    log.error(
       'RF26: error verificando el estado de la atención:',
       errorAtencion
     );
@@ -1042,7 +1069,7 @@ export async function finalizarAtencionSiCorresponde(atencionId) {
     .maybeSingle();
 
   if (errorAtencion) {
-    console.error(
+    log.error(
       'RF25: error verificando la atención:',
       errorAtencion
     );
@@ -1114,7 +1141,7 @@ export async function finalizarAtencionSiCorresponde(atencionId) {
     .maybeSingle();
 
   if (errorActualizacion) {
-    console.error(
+    log.error(
       'RF25: error finalizando atención:',
       errorActualizacion
     );
@@ -1184,7 +1211,7 @@ export async function actualizarEstadoActividad(
     .maybeSingle();
 
   if (errorActividad) {
-    console.error(
+    log.error(
       'RF25: error verificando actividad:',
       errorActividad
     );
@@ -1214,7 +1241,7 @@ export async function actualizarEstadoActividad(
       .maybeSingle();
 
   if (errorEstadoAtencion) {
-    console.error(
+    log.error(
       'RF25: error verificando estado de atención:',
       errorEstadoAtencion
     );
@@ -1254,7 +1281,7 @@ export async function actualizarEstadoActividad(
     .maybeSingle();
 
   if (errorActualizacion) {
-    console.error(
+    log.error(
       'RF25: error actualizando actividad:',
       errorActualizacion
     );
@@ -1297,7 +1324,7 @@ export async function consultarEstadoActividad(actividadId) {
     .maybeSingle();
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando estado de actividad:',
       error
     );
@@ -1350,7 +1377,6 @@ export async function registrarActividad(datos) {
     atencion_id: Number(datos.atencion_id),
     tipo_id: Number(datos.tipo_id),
     tipo: tipoBD,
-    fecha_prevista: datos.fecha_prevista ?? null,
     observaciones: String(datos.observaciones ?? '').trim(),
     estado: 'Pendiente',
     eliminado: false,
@@ -1365,7 +1391,7 @@ export async function registrarActividad(datos) {
     .single();
 
   if (error) {
-    console.error(
+    log.error(
       'RF29: error al registrar actividad:',
       {
         error,
@@ -1392,17 +1418,39 @@ export async function consultarCatalogoMedicamentos(categoria) {
     throw new Error('La categoría del catálogo no es válida.');
   }
 
-  const { data, error } = await supabase
+  // Se traen todos y se filtran aquí: en la base hay registros con
+  // la categoría escrita distinto ("medicamento", "Medicamento ",
+  // vacía) o con activo en null, y el filtro exacto de Supabase los
+  // dejaba fuera (por eso salían 3 de 6 medicamentos).
+  const { data: todos, error } = await supabase
     .from('medicamentos')
     .select(
-      'medicamento_id, nombre_medicamento, concentracion, categoria'
+      'medicamento_id, nombre_medicamento, concentracion, categoria, activo'
     )
-    .eq('categoria', categoria)
-    .eq('activo', true)
     .order('nombre_medicamento', { ascending: true });
 
+  const normalizarCategoria = (valor) =>
+    String(valor ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase();
+
+  const esVacuna = (registro) =>
+    normalizarCategoria(registro.categoria).startsWith('vacuna');
+
+  const data = (todos ?? []).filter((registro) => {
+    const activo =
+      registro.activo !== false &&
+      String(registro.activo ?? '').toLowerCase() !== 'inactivo';
+
+    if (!activo) return false;
+
+    return categoria === 'Vacuna' ? esVacuna(registro) : !esVacuna(registro);
+  });
+
   if (error) {
-    console.error(
+    log.error(
       'Error consultando catálogo de medicamentos:',
       error
     );
@@ -1444,9 +1492,16 @@ export async function registrarVacunacionActividad(datos) {
     throw new Error('Seleccione al menos una vacuna.');
   }
 
+  // Si no llega dosis, se usa la del catálogo (concentración)
+  // o "Dosis única": ya no se bloquea el registro por esto.
   const vacunas = datos.vacunas.map((vacuna) => ({
     medicamento_id: vacuna.medicamento_id,
-    dosis: String(vacuna.dosis ?? '').trim(),
+    dosis:
+      String(vacuna.dosis ?? vacuna.concentracion ?? '').trim() ||
+      'Dosis única',
+    ...(vacuna.via_administracion
+      ? { via_administracion: String(vacuna.via_administracion).trim() }
+      : {}),
   }));
 
   const identificadores = vacunas.map(
@@ -1462,18 +1517,15 @@ export async function registrarVacunacionActividad(datos) {
     );
   }
 
-  for (const vacuna of vacunas) {
-    if (!vacuna.dosis) {
-      throw new Error('Ingrese la dosis de cada vacuna.');
-    }
-  }
-
   const { data, error } = await supabase.rpc(
     'registrar_vacunacion_actividad',
     {
       p_atencion_id: Number(datos.atencion_id),
       p_tipo_id: Number(datos.tipo_id),
-      p_fecha_prevista: datos.fecha_prevista ?? null,
+      // La función de Supabase todavía tiene este parámetro en su
+      // firma: se envía vacío (la app ya no usa esa fecha). Ver
+      // supabase_quitar_fecha_actividad.sql.
+      p_fecha_prevista: null,
       p_observaciones: String(datos.observaciones ?? '').trim(),
       p_detalle: datos.detalle ?? {},
       p_vacunas: vacunas,
@@ -1481,7 +1533,7 @@ export async function registrarVacunacionActividad(datos) {
   );
 
   if (error) {
-    console.error(
+    log.error(
       'Error registrando actividad de vacunación:',
       error
     );
@@ -1567,7 +1619,10 @@ export async function registrarPosologiaActividad(datos) {
     {
       p_atencion_id: Number(datos.atencion_id),
       p_tipo_id: Number(datos.tipo_id),
-      p_fecha_prevista: datos.fecha_prevista ?? null,
+      // La función de Supabase todavía tiene este parámetro en su
+      // firma: se envía vacío (la app ya no usa esa fecha). Ver
+      // supabase_quitar_fecha_actividad.sql.
+      p_fecha_prevista: null,
       p_observaciones: String(datos.observaciones ?? '').trim(),
       p_detalle: {
         ...(datos.detalle ?? {}),
@@ -1579,7 +1634,7 @@ export async function registrarPosologiaActividad(datos) {
   );
 
   if (error) {
-    console.error(
+    log.error(
       '[RF53] Error de Supabase al registrar posología:',
       error
     );
@@ -1588,7 +1643,7 @@ export async function registrarPosologiaActividad(datos) {
   }
 
   if (!data || data.success !== true || !data.actividad_id) {
-    console.error(
+    log.error(
       '[RF53] Respuesta inesperada de registrar_posologia_actividad:',
       data
     );
@@ -1598,17 +1653,21 @@ export async function registrarPosologiaActividad(datos) {
     );
   }
 
-  console.log(
+  log.debug(
     '[RF53] Posología registrada correctamente:',
     data
   );
 
   return data;
 }
+// Evita reutilizar un canal de Supabase que ya fue suscrito.
+let contadorCanalesSeguimiento = 0;
 
 /* ============================================================
    RF43 — SUSCRIPCIÓN A CAMBIOS EN TIEMPO REAL
    ============================================================ */
+
+
 
 export function suscribirCambiosAtencion(atencionId, callback) {
   validarIdentificador(
@@ -1624,9 +1683,14 @@ export function suscribirCambiosAtencion(atencionId, callback) {
 
   const identificador = String(atencionId).trim();
 
-  const canal = supabase.channel(
-    `seguimiento-atencion-${identificador}`
-  );
+  // Nombre único incluso si React vuelve a montar la pantalla
+  // antes de que Supabase termine de retirar el canal anterior.
+  contadorCanalesSeguimiento += 1;
+
+  const nombreCanal =
+    `seguimiento-atencion-${identificador}-${contadorCanalesSeguimiento}`;
+
+  const canal = supabase.channel(nombreCanal);
 
   function procesarEvento(payload, tabla, tipoEvento) {
     try {
@@ -1636,13 +1700,14 @@ export function suscribirCambiosAtencion(atencionId, callback) {
         eventType: tipoEvento,
       });
     } catch (error) {
-      console.error(
+      log.error(
         `RF43: error procesando evento ${tipoEvento} de ${tabla}:`,
         error
       );
     }
   }
 
+  // ACTIVIDADES: INSERT
   canal.on(
     'postgres_changes',
     {
@@ -1655,6 +1720,7 @@ export function suscribirCambiosAtencion(atencionId, callback) {
       procesarEvento(payload, 'actividades', 'INSERT')
   );
 
+  // ACTIVIDADES: UPDATE
   canal.on(
     'postgres_changes',
     {
@@ -1667,6 +1733,7 @@ export function suscribirCambiosAtencion(atencionId, callback) {
       procesarEvento(payload, 'actividades', 'UPDATE')
   );
 
+  // ACTIVIDADES: DELETE
   canal.on(
     'postgres_changes',
     {
@@ -1675,12 +1742,15 @@ export function suscribirCambiosAtencion(atencionId, callback) {
       table: 'actividades',
     },
     (payload) => {
-      if (String(payload?.old?.atencion_id) === identificador) {
+      if (
+        String(payload?.old?.atencion_id) === identificador
+      ) {
         procesarEvento(payload, 'actividades', 'DELETE');
       }
     }
   );
 
+  // ATENCIONES: INSERT
   canal.on(
     'postgres_changes',
     {
@@ -1693,6 +1763,7 @@ export function suscribirCambiosAtencion(atencionId, callback) {
       procesarEvento(payload, 'atenciones', 'INSERT')
   );
 
+  // ATENCIONES: UPDATE
   canal.on(
     'postgres_changes',
     {
@@ -1705,6 +1776,7 @@ export function suscribirCambiosAtencion(atencionId, callback) {
       procesarEvento(payload, 'atenciones', 'UPDATE')
   );
 
+  // ATENCIONES: DELETE
   canal.on(
     'postgres_changes',
     {
@@ -1713,7 +1785,9 @@ export function suscribirCambiosAtencion(atencionId, callback) {
       table: 'atenciones',
     },
     (payload) => {
-      if (String(payload?.old?.atencion_id) === identificador) {
+      if (
+        String(payload?.old?.atencion_id) === identificador
+      ) {
         procesarEvento(payload, 'atenciones', 'DELETE');
       }
     }
@@ -1728,12 +1802,19 @@ export function suscribirCambiosAtencion(atencionId, callback) {
     rechazarReady = reject;
   });
 
+  // Evita un rechazo no gestionado cuando la pantalla no espera
+  // explícitamente la promesa ready. Sigue siendo posible hacer
+  // await ready desde otros consumidores.
+  ready.catch(() => {});
+
+  // IMPORTANTE: todos los listeners se registran antes
+  // de llamar a subscribe().
   canal.subscribe((estado, error) => {
     if (estado === 'SUBSCRIBED' && !conexionFinalizada) {
       conexionFinalizada = true;
 
-      console.log(
-        `RF43: Realtime activo para atención ${identificador}.`
+      log.debug(
+        `RF43: Realtime activo para atención ${identificador}. Canal: ${nombreCanal}`
       );
 
       resolverReady(true);
@@ -1746,8 +1827,8 @@ export function suscribirCambiosAtencion(atencionId, callback) {
     ) {
       conexionFinalizada = true;
 
-      console.error(
-        'RF43: no se pudo establecer la conexión:',
+      log.error(
+        `RF43: error de conexión para atención ${identificador}:`,
         error || estado
       );
 
@@ -1761,6 +1842,7 @@ export function suscribirCambiosAtencion(atencionId, callback) {
   return {
     channel: canal,
     ready,
+    nombreCanal,
   };
 }
 
@@ -1770,9 +1852,17 @@ export async function cancelarSuscripcionAtencion(suscripcion) {
   const canal = suscripcion.channel || suscripcion;
 
   try {
-    return await supabase.removeChannel(canal);
+    const resultado = await supabase.removeChannel(canal);
+
+    log.debug(
+      `RF43: suscripción cancelada correctamente: ${
+        suscripcion.nombreCanal ?? 'canal de seguimiento'
+      }`
+    );
+
+    return resultado;
   } catch (error) {
-    console.error(
+    log.error(
       'RF43: error cancelando la suscripción:',
       error
     );
@@ -1783,13 +1873,15 @@ export async function cancelarSuscripcionAtencion(suscripcion) {
   }
 }
 
+
 /* ============================================================
    RF11 — ACTIVIDADES PRÓXIMAS A VENCER
    ============================================================ */
 
 export async function consultarActividadesProximasAVencer(
   fechaActual,
-  fechaLimite
+  fechaLimite,
+  { incluirVencidas = false } = {}
 ) {
   if (!fechaActual || !fechaLimite) {
     throw new Error(
@@ -1797,17 +1889,28 @@ export async function consultarActividadesProximasAVencer(
     );
   }
 
-  const { data, error } = await supabase
-    .from('actividades')
-    .select(SELECT_ACTIVIDAD_CON_TIPO)
-    .eq('estado', 'Pendiente')
-    .gte('fecha_prevista', fechaActual)
-    .lte('fecha_prevista', fechaLimite)
-    .order('fecha_prevista', { ascending: true });
+  // Las actividades ya no tienen fecha propia: lo que "vence" es la
+  // cita en la que se van a realizar. Se buscan las citas
+  // Programadas/Confirmadas del rango y sus actividades pendientes.
+  // incluirVencidas: también las citas cuya fecha ya pasó y que
+  // siguen abiertas (Inicio las muestra como "Vencido").
+  let consultaCitas = supabase
+    .from('citas')
+    .select('cita_id, numero_historia, fecha_programada, hora_cita, estado')
+    .in('estado', ['Programada', 'Confirmada']);
+
+  if (!incluirVencidas) {
+    consultaCitas = consultaCitas.gte('fecha_programada', fechaActual);
+  }
+
+  const { data: citas, error } = await consultaCitas
+    .lte('fecha_programada', fechaLimite)
+    .order('fecha_programada', { ascending: true })
+    .order('hora_cita', { ascending: true });
 
   if (error) {
-    console.error(
-      'RF11: error consultando actividades próximas a vencer:',
+    log.error(
+      'RF11: error consultando citas próximas:',
       error
     );
 
@@ -1816,9 +1919,52 @@ export async function consultarActividadesProximasAVencer(
     );
   }
 
-  const vigentes = (data ?? []).filter(esActividadVigente);
+  const listaCitas = Array.isArray(citas) ? citas : [];
 
-  return await enriquecerListaConCreadores(vigentes);
+  if (listaCitas.length === 0) return [];
+
+  const { data: detalles, error: errorDetalles } = await supabase
+    .from('detalle_cita')
+    .select(`cita_id, actividad_id, estado_relacion, actividades (${SELECT_ACTIVIDAD_CON_TIPO})`)
+    .in('cita_id', listaCitas.map((cita) => cita.cita_id))
+    .eq('estado_relacion', 'Vigente');
+
+  if (errorDetalles) {
+    log.error(
+      'RF11: error consultando actividades de las citas:',
+      errorDetalles
+    );
+
+    throw new Error(
+      'No se pudo verificar el vencimiento de la actividad.'
+    );
+  }
+
+  const citaPorId = new Map(listaCitas.map((cita) => [cita.cita_id, cita]));
+
+  const actividades = (detalles ?? [])
+    .map((detalle) => {
+      const actividad = Array.isArray(detalle.actividades)
+        ? detalle.actividades[0]
+        : detalle.actividades;
+
+      return actividad
+        ? { ...actividad, cita: citaPorId.get(detalle.cita_id) ?? null }
+        : null;
+    })
+    .filter(
+      (actividad) =>
+        actividad &&
+        actividad.estado === 'Pendiente' &&
+        esActividadVigente(actividad)
+    )
+    .sort((a, b) =>
+      `${a.cita?.fecha_programada} ${a.cita?.hora_cita}`.localeCompare(
+        `${b.cita?.fecha_programada} ${b.cita?.hora_cita}`
+      )
+    );
+
+  return await enriquecerListaConCreadores(actividades);
 }
 
 /* ============================================================
@@ -1832,7 +1978,7 @@ export async function consultarTiposActividad() {
     .order('tipo_id', { ascending: true });
 
   if (error) {
-    console.error(
+    log.error(
       'Error consultando tipos de actividad:',
       error
     );
@@ -1863,7 +2009,7 @@ export async function reactivarActividad(actividadId) {
       .maybeSingle();
 
   if (errorActividad) {
-    console.error(
+    log.error(
       'RF25: error verificando actividad para reactivación:',
       errorActividad
     );
@@ -1893,7 +2039,7 @@ export async function reactivarActividad(actividadId) {
       .maybeSingle();
 
   if (errorAtencion) {
-    console.error(
+    log.error(
       'RF25: error verificando atención para reactivación:',
       errorAtencion
     );
@@ -1925,7 +2071,7 @@ export async function reactivarActividad(actividadId) {
     .maybeSingle();
 
   if (errorActualizacion) {
-    console.error(
+    log.error(
       'RF25: error reactivando actividad:',
       errorActualizacion
     );
@@ -1974,7 +2120,6 @@ export async function editarActividad(
   }
 
   const camposPermitidos = [
-    'fecha_prevista',
     'observaciones',
     'detalle',
     'medicamentos',
@@ -2010,7 +2155,6 @@ export async function editarActividad(
         tipo,
         tipo_id,
         estado,
-        fecha_prevista,
         observaciones,
         detalle,
         eliminado,
@@ -2024,7 +2168,7 @@ export async function editarActividad(
       .maybeSingle();
 
   if (errorActividad) {
-    console.error(
+    log.error(
       'RF32: error consultando actividad:',
       errorActividad
     );
@@ -2056,7 +2200,7 @@ export async function editarActividad(
       .maybeSingle();
 
   if (errorAtencion) {
-    console.error(
+    log.error(
       'RF32: error verificando atención:',
       errorAtencion
     );
@@ -2074,42 +2218,6 @@ export async function editarActividad(
 
   const tipoCodigo = normalizarTipoParaConsulta(actividad);
   const actualizacion = {};
-
-  if (
-    Object.prototype.hasOwnProperty.call(
-      datosActualizacion,
-      'fecha_prevista'
-    )
-  ) {
-    const fecha = String(
-      datosActualizacion.fecha_prevista ?? ''
-    ).trim();
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
-      throw new Error(
-        'La fecha prevista no tiene un formato válido.'
-      );
-    }
-
-    const [anio, mes, dia] = fecha.split('-').map(Number);
-
-    const comprobacion = new Date(
-      Date.UTC(anio, mes - 1, dia)
-    );
-
-    if (
-      !anio ||
-      comprobacion.getUTCFullYear() !== anio ||
-      comprobacion.getUTCMonth() !== mes - 1 ||
-      comprobacion.getUTCDate() !== dia
-    ) {
-      throw new Error(
-        'La fecha prevista no es válida.'
-      );
-    }
-
-    actualizacion.fecha_prevista = fecha;
-  }
 
   if (
     Object.prototype.hasOwnProperty.call(
@@ -2229,7 +2337,7 @@ export async function editarActividad(
       .maybeSingle();
 
     if (errorCatalogo) {
-      console.error(
+      log.error(
         'RF32: error verificando catálogo de medicamentos:',
         errorCatalogo
       );
@@ -2310,7 +2418,7 @@ export async function editarActividad(
       .eq('actividad_id', id);
 
     if (errorConsultarMedicamento) {
-      console.error(
+      log.error(
         'RF32: error consultando asociación de medicamento:',
         errorConsultarMedicamento
       );
@@ -2362,7 +2470,7 @@ export async function editarActividad(
       .maybeSingle();
 
     if (errorActualizarMedicamento) {
-      console.error(
+      log.error(
         '[PetCare RF32] Error actualizando medicamento:',
         errorActualizarMedicamento
       );
@@ -2389,7 +2497,7 @@ export async function editarActividad(
       .eq('actividad_id', id);
 
     if (errorConsultarVacunas) {
-      console.error(
+      log.error(
         'RF32: error consultando vacunas existentes:',
         errorConsultarVacunas
       );
@@ -2435,7 +2543,7 @@ export async function editarActividad(
         .maybeSingle();
 
       if (errorActualizarVacuna) {
-        console.error(
+        log.error(
           'RF32: error actualizando vacuna:',
           errorActualizarVacuna
         );
@@ -2466,7 +2574,7 @@ export async function editarActividad(
       .maybeSingle();
 
     if (errorActualizarActividad) {
-      console.error(
+      log.error(
         'RF32: error actualizando datos generales:',
         errorActualizarActividad
       );
@@ -2509,7 +2617,7 @@ export async function eliminarActividad(actividadId) {
       .maybeSingle();
 
   if (errorActividad) {
-    console.error(
+    log.error(
       'Error verificando actividad para eliminación:',
       errorActividad
     );
@@ -2537,7 +2645,7 @@ export async function eliminarActividad(actividadId) {
     .maybeSingle();
 
   if (errorEliminacion) {
-    console.error(
+    log.error(
       'Error realizando eliminación lógica de actividad:',
       errorEliminacion
     );

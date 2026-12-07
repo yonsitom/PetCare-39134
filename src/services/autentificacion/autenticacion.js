@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/autentificacion/autenticacion.js');
 
 import { supabase } from '../supabase';
 
@@ -91,7 +93,7 @@ export async function cambiarContrasena({
       throw new Error(MENSAJES.actualIncorrecta);
     }
 
-    console.error(
+    log.error(
       'Error verificando la contraseña actual:',
       errorVerificacion
     );
@@ -114,7 +116,7 @@ export async function cambiarContrasena({
   });
 
   if (errorActualizacion) {
-    console.error(
+    log.error(
       'Error actualizando la contraseña:',
       errorActualizacion
     );

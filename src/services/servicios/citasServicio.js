@@ -1,3 +1,5 @@
+import { createLogger } from '../../utils/logger';
+const log = createLogger('src/services/servicios/citasServicio.js');
 
 /**
  * ============================================================
@@ -210,7 +212,7 @@ export async function programarCita(datos = {}) {
       data: cita,
     };
   } catch (error) {
-    console.error(
+    log.error(
       'RF51 - Error en programarCita:',
       error?.message ?? error
     );
@@ -384,7 +386,7 @@ export async function programarCitaConActividades(datos = {}) {
       data: resultado,
     };
   } catch (error) {
-    console.error(
+    log.error(
       'RF51 - Error en programarCitaConActividades:',
       error?.message ?? error
     );
@@ -477,7 +479,7 @@ export async function cancelarCita(citaId) {
       data: citaActualizada,
     };
   } catch (error) {
-    console.error(
+    log.error(
       'RF51 - Error en cancelarCita:',
       error?.message ?? error
     );
@@ -516,7 +518,7 @@ export async function obtenerCitasPorMascotaServicio(
 
     return Array.isArray(citas) ? citas : [];
   } catch (error) {
-    console.error(
+    log.error(
       'Error en servicio de citas de seguimiento:',
       error
     );
@@ -554,7 +556,7 @@ export async function obtenerActividadesPendientesProgramacionServicio(
 
     return Array.isArray(actividades) ? actividades : [];
   } catch (error) {
-    console.error(
+    log.error(
       'Error consultando actividades pendientes de programación:',
       error
     );
