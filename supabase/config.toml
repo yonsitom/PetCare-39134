@@ -1,0 +1,4 @@
+project_id = "petcare"
+
+[functions.administrar-usuarios]
+verify_jwt = true
